@@ -218,8 +218,9 @@ end
 
 @testset "LandModel: latent flux partitioned between ground evaporation and sublimation" begin
     # The surface latent flux is split by snow-covered fraction: ground evaporation over (1 − f_snow),
-    # snow sublimation over f_snow. The ground evaporation is scaled at its source by (1 − f_snow), so the
-    # stored `evaporation_ground` must equal (1 − f_snow)·g·Δq(T_skin) — no double-counting with sublimation.
+    # snow sublimation over f_snow. The snow-free tile evaporates g·Δq(Tₛˢᶠ) per unit snow-free area, and the
+    # stored grid-cell `evaporation_ground` is its mean (1 − f_snow)·g·Δq(Tₛˢᶠ), so there is no double-counting
+    # with the sublimation.
     grid = ColumnGrid(CPU(), ExponentialSpacing(Δz_max = 1.0, N = 50))
     soil = SoilEnergyWaterCarbon(eltype(grid); hydrology = SoilHydrology(eltype(grid), RichardsEq()))
     inits = (
@@ -230,6 +231,8 @@ end
     integrator = initialize(land; initializers = inits)
     Terrarium.closure!(integrator.state, land)
     compute_auxiliary!(integrator.state, land)
+    # the surface energy balance recomputes the snow-free tile evaporation and forms the grid-cell means
+    compute_boundary_conditions!(integrator.state, land)
     constants = land.constants
     f = Array(interior(integrator.state.snow_cover_fraction))
     E = Array(interior(integrator.state.evaporation_ground))
@@ -247,7 +250,9 @@ end
     # ratio of air to water density
     r = ρ_air / ρ_w
     @test all(f .> 0.8)                                                # 0.5 m SWE -> f = 0.5/(0.5 + 0.1) ≈ 0.83 (W_ref = 0.1 m)
-    @test all(isapprox.(E, (1 .- f) .* g .* Δq .* r; rtol = 1.0e-6))   # ground evaporation scaled by (1 − f_snow)
+    E_sf = Array(interior(integrator.state.snow_free.evaporation_ground))
+    @test all(isapprox.(E_sf, g .* Δq .* r; rtol = 1.0e-6))            # snow-free tile evaporation, unscaled
+    @test all(isapprox.(E, (1 .- f) .* g .* Δq .* r; rtol = 1.0e-6))   # grid-cell mean scaled by (1 − f_snow)
     @test all(isfinite.(interior(integrator.state.sublimation)))
     @test all(isfinite.(interior(integrator.state.latent_heat_flux)))
 end

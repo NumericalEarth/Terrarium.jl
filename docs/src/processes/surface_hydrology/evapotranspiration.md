@@ -274,6 +274,25 @@ compute_auxiliary!(state, grid, ::BareGroundEvaporation, ::NoCanopyInterception,
 compute_auxiliary!(state, grid, ::PALADYNCanopyEvapotranspiration, ::AbstractCanopyInterception, ::PhysicalConstants, ::AbstractAtmosphere, ::AbstractSoil, ::AbstractVegetation, args...)
 ```
 
+## Snow-covered and snow-free surface tiles
+
+With a snow component, each grid cell is split into a snow-free and a snow-covered surface tile (see [Surface energy balance](@ref surface_energy_balance_docs)).
+Evapotranspiration belongs to the snow-free tile: its conductances and fluxes are computed in the `snow_free` namespace, per unit snow-free area and at the snow-free skin temperature $T_s^{sf}$, without any snow-cover scaling.
+The snow-covered tile sublimates instead, at the rate $E_{\text{subl}}$ per unit snow-covered area stored in `snow => sublimation`.
+The root fields keep their names and hold the grid-cell values read by the soil, canopy, and snow processes, formed by the surface tile aggregation: the evapotranspiration fluxes as $(1 - f_{\text{snow}})\, E^{sf}$, the conductances as those of the snow-free tile, and the root `sublimation` as $f_{\text{snow}}\, E_{\text{subl}}$.
+
+```@docs; canonical = false
+variables(evtr::AbstractEvapotranspiration, ::Nothing)
+variables(evtr::AbstractEvapotranspiration, ::AbstractSnow)
+variables(hydrology::SurfaceHydrology, snow::Optional{AbstractSnow})
+compute_auxiliary!(state, grid, hydrology::SurfaceHydrology, constants::PhysicalConstants, atmos::AbstractAtmosphere, soil::Optional{AbstractSoil}, vegetation::Optional{AbstractVegetation}, snow::Optional{AbstractSnow}, args...)
+compute_evapotranspiration!
+compute_auxiliary!(state, grid, tile::AbstractSurfaceTile, evaporation::BareGroundEvaporation, ::NoCanopyInterception, constants::PhysicalConstants, atmos::AbstractAtmosphere, soil::Optional{AbstractSoil}, snow::Optional{AbstractSnow})
+compute_auxiliary!(state, grid, tile::AbstractSurfaceTile, evapotranspiration::PALADYNCanopyEvapotranspiration, interception::AbstractCanopyInterception, constants::PhysicalConstants, atmos::AbstractAtmosphere, soil::AbstractSoil, vegetation::AbstractVegetation, args...)
+compute_aggregated_evapotranspiration!
+total_evapotranspiration_flux
+```
+
 ## Coupling to soil hydrology
 
 Subtypes of `AbstractEvapotranpsiration` automatically inherit a default implementation of the [`forcing`](@ref) interface for [`SoilHydrology`](@ref), which computes the contribution of ET to the soil moisture tendency of the uppermost soil layer using [`ground_evapotranspiration_flux`](@ref).

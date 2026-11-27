@@ -183,3 +183,59 @@ end
     Terrarium.compute_surface_energy_fluxes!(state_nosnow, grid_nosnow, seb_nosnow, model_nosnow.constants, model_nosnow.atmosphere, model_nosnow.surface_hydrology)
     @test isfinite(value(state_nosnow.latent_heat_flux))
 end
+
+@testset "Tiled evapotranspiration: variables(evtr, snow)" begin
+    NF = Float64
+    snow = SingleLayerSnow(NF)
+    for evtr in (BareGroundEvaporation(NF), PALADYNCanopyEvapotranspiration(NF))
+        @test Terrarium.variables(evtr, nothing) == Terrarium.variables(evtr)
+        vars = Terrarium.variables(evtr, snow)
+        namespaces = filter(var -> isa(var, Terrarium.Namespace), vars)
+        @test map(Terrarium.varname, namespaces) == (:snow_free, :snow)
+        # the root keeps all variables of the scheme, including the grid-cell flux means
+        root_names = map(Terrarium.varname, filter(var -> !isa(var, Terrarium.Namespace), vars))
+        @test root_names == map(Terrarium.varname, Terrarium.variables(evtr))
+        @test :evaporation_ground ∈ root_names
+        # no inputs in the namespaces; the snow-free tile replicates the auxiliaries, the snow tile holds the sublimation
+        for ns in namespaces
+            @test !any(var -> isa(var, Terrarium.InputVariable), Terrarium.variables(ns))
+        end
+        @test map(Terrarium.varname, Terrarium.variables(namespaces[1])) == map(Terrarium.varname, Terrarium.auxiliary_variables(Terrarium.variables(evtr)))
+        @test map(Terrarium.varname, Terrarium.variables(namespaces[2])) == (:sublimation,)
+    end
+end
+
+@testset "Tiled evapotranspiration: water closure" begin
+    NF = Float64
+    for vegetation in (nothing, PrescribedVegetation(NF))
+        model = tile_test_model(NF; vegetation)
+        integrator = tile_test_state(
+            model; snow_water_equivalent = 0.01, snow_temperature = -2.0, ground_temperature = 5.0, saturation = 0.8,
+            air_temperature = 8.0, specific_humidity = 0.003, surface_shortwave_down = 400.0, surface_longwave_down = 300.0,
+        )
+        state = integrator.state
+        isnothing(vegetation) || set!(state.leaf_area_index, 2.0)
+        solve_surface!(state, model)
+        f = value(state.snow_cover_fraction)
+        @test 0 < f < 1
+        sf, sn = state.snow_free, state.snow
+        evtr = Terrarium.get_evapotranspiration(model.surface_hydrology)
+        flux_names = isnothing(vegetation) ? (:evaporation_ground,) : (:evaporation_ground, :transpiration, :evaporation_canopy)
+        # the root fluxes are the snow-free tile fluxes weighted by the snow-free fraction
+        for name in flux_names
+            @test value(getproperty(state, name)) ≈ (1 - f) * value(getproperty(sf, name)) rtol = 1.0e-12
+        end
+        # the root sublimation is the snow tile's per-area sublimation weighted by the snow-covered fraction
+        @test value(state.sublimation) ≈ f * value(sn.sublimation) rtol = 1.0e-12
+        # the latent heat flux is the latent heat of the evaporated and sublimated water
+        constants = model.constants
+        ρ_w = constants.material.density_water
+        L_lv = constants.thermodynamics.latent_heat_vaporization
+        L_sg = constants.thermodynamics.latent_heat_sublimation
+        E_sf = Terrarium.total_evapotranspiration_flux(1, 1, get_grid(model), sf, evtr)
+        @test value(state.latent_heat_flux) ≈ ρ_w * ((1 - f) * L_lv * E_sf + f * L_sg * value(sn.sublimation)) rtol = 1.0e-10
+        # the evaporation diagnostic reads the root means
+        E_diag = Terrarium.diagnose_evaporation_flux(state, model)
+        @test E_diag[1, 1, 1] ≈ (1 - f) * E_sf rtol = 1.0e-12
+    end
+end

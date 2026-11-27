@@ -34,7 +34,7 @@ end
 """
     $TYPEDSIGNATURES
 
-Snow→soil basal conductive heat flux `Q_base` [W/m²] at grid cell `i, j`, positive upward (soil → snow),
+Snow→soil basal conductive heat flux `Q_base` (W/m²) at grid cell `i, j`, positive upward (soil → snow),
 as the series-resistance conduction between the soil's top half-cell and the snow layer:
 `Q_base = (T_soil − T_snow) / (Δz_soil/(2κ_soil) + d_snow/(2κ_snow))`. Both the local soil top-layer
 thermal conductivity `κ_soil` and the snow conductivity `κ_snow` are recovered from their respective
@@ -73,7 +73,7 @@ end
 """
     $TYPEDSIGNATURES
 
-Snow-top conductive heat flux [W/m²] at grid cell `i, j` (positive upward, i.e. energy leaving the snow
+Snow-top conductive heat flux (W/m²) at grid cell `i, j` (positive upward, i.e. energy leaving the snow
 top into the skin), `S = 2κ_snow(T_snow − T_skin)/max(d_snow, d_min)`, with the snow conduction target of
 the skin temperature solve (see [`Terrarium.snow_thermal_interface`](@ref)) and the `skin_temperature` in
 `fields`. This is a per-unit-snow-area flux. With a [`PrescribedSurfaceEnergyBalance`](@ref), the snowpack

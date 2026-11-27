@@ -278,7 +278,9 @@ launched in order:
 3. The aggregation writes the grid-cell (root) fields (see [`compute_surface_tile_aggregation!`](@ref)): the
    area-weighted fluxes, the snow-free `ground_heat_flux`, the snow-top flux `snow_surface_heat_flux = f·Q_topˢⁿ`
    with `Q_topˢⁿ = R_netˢⁿ + Hˢⁿ + LEˢⁿ` at `Tₛˢⁿ`, the melt flux `snow_melt_energy_flux = f·(Q_topˢⁿ − Gˢⁿ)`,
-   the `sublimation`, and the radiative skin temperature in `skin_temperature`.
+   the `sublimation`, the grid-cell means `(1 − f)·Eˢᶠ` of the evapotranspiration fluxes of the snow-free tile
+   (see [`compute_aggregated_evapotranspiration!`](@ref)), and the radiative skin temperature in
+   `skin_temperature`.
 """
 function solve_surface_energy_balance!(
         state, grid,
@@ -302,18 +304,32 @@ function solve_surface_energy_balance!(
         snow_surface_heat_flux = state.snow_surface_heat_flux,
         sublimation = state.sublimation,
     )
-    out = merge(auxiliary_fields(state, seb), snow_out)
+    out = merge(auxiliary_fields(state, seb), snow_out, evapotranspiration_out(state, hydrology))
     fields = get_fields(state, seb, atmos, snow)
-    launch!(grid, XY, aggregate_surface_tiles_kernel!, out, fields, fields_snow_free, fields_snow, seb, constants, atmos, snow)
+    launch!(grid, XY, aggregate_surface_tiles_kernel!, out, fields, fields_snow_free, fields_snow, seb, constants, atmos, hydrology, snow)
     return nothing
 end
 
 """
     $TYPEDSIGNATURES
 
+Output fields of the surface tile aggregation that belong to the surface `hydrology`: the grid-cell (root)
+evapotranspiration fields and the per-area `sublimation` of the snow-covered tile (`snow => sublimation`),
+or none without surface hydrology.
+"""
+evapotranspiration_out(state, ::Nothing) = (;)
+evapotranspiration_out(state, hydrology::AbstractSurfaceHydrology) = merge(
+    auxiliary_fields(state, get_evapotranspiration(hydrology)),
+    (; snow_tile_sublimation = state.snow.sublimation),
+)
+
+"""
+    $TYPEDSIGNATURES
+
 The prescribed surface energy balance is not split into tiles (the coupler owns the fluxes), so it is
-evaluated on the grid-cell state with or without snow; `snow` only scales the evapotranspiration fluxes by
-the snow-free area fraction.
+evaluated on the grid-cell state with or without snow. The evapotranspiration is still split: it is
+recomputed on the `snow_free` namespace at the (prescribed) grid-cell skin temperature, and its grid-cell
+means `(1 − f)·Eˢᶠ` are then formed (see [`compute_aggregated_evapotranspiration!`](@ref)).
 """
 function solve_surface_energy_balance!(
         state, grid,
@@ -324,8 +340,27 @@ function solve_surface_energy_balance!(
         snow::AbstractSnow
     )
     out = auxiliary_fields(state, seb)
-    fields = get_fields(state, seb, atmos, hydrology, snow)
+    # the snow-free namespace holds only the evapotranspiration variables here, so the surface energy balance
+    # fields resolve to the root while the evapotranspiration recompute writes the snow-free tile
+    fields = get_fields(state, SnowFree(), seb, atmos, hydrology, snow)
     launch!(grid, XY, solve_surface_energy_balance_kernel!, out, fields, SnowFree(), seb, constants, atmos, hydrology, snow)
+    aggregate_evapotranspiration!(state, grid, hydrology, snow)
+    return nothing
+end
+
+"""
+    $TYPEDSIGNATURES
+
+Launch the aggregation of the evapotranspiration of the snow-free tile into the grid-cell (root) fields (see
+[`compute_aggregated_evapotranspiration!`](@ref)); a no-op without surface hydrology.
+"""
+aggregate_evapotranspiration!(state, grid, ::Nothing, snow::AbstractSnow) = nothing
+function aggregate_evapotranspiration!(state, grid, hydrology::AbstractSurfaceHydrology, snow::AbstractSnow)
+    evtr = get_evapotranspiration(hydrology)
+    out = auxiliary_fields(state, evtr)
+    fields_snow_free = auxiliary_fields(state, SnowFree(), evtr)
+    fields = get_fields(state, snow)
+    launch!(grid, XY, aggregate_evapotranspiration_kernel!, out, fields, fields_snow_free, evtr, snow)
     return nothing
 end
 
@@ -505,6 +540,8 @@ store their grid-cell means in `out`:
   while the limit is active (`Tₛˢⁿ = 0 °C`) and zero otherwise;
 - the snow `sublimation = f·E_subl(Tₛˢⁿ)` (see [`compute_snow_sublimation_flux`](@ref)), a grid-cell mean as
   the snow mass balance expects.
+
+Returns the sublimation rate per unit snow-covered area `E_subl`.
 """
 @propagate_inbounds function compute_snow_tile_fluxes!(
         out, i, j, grid, fields_snow, f,
@@ -526,6 +563,30 @@ store their grid-cell means in `out`:
     out.snow_surface_heat_flux[i, j, end] = f * Q_top
     out.snow_melt_energy_flux[i, j, end] = f * Q_melt
     out.sublimation[i, j, end] = f * E_subl
+    return E_subl
+end
+
+"""
+    $TYPEDSIGNATURES
+
+Store the grid-cell means of the evapotranspiration fluxes of the snow-free tile (`fields_snow_free`) in the
+root fields `out`, `X = (1 − f)·Xˢᶠ` for the snow-covered area fraction `f`, since there is no evapotranspiration
+from the snow-covered tile, and copy the conductances of the snow-free tile to the root. A no-op without
+surface hydrology.
+"""
+@propagate_inbounds compute_aggregated_evapotranspiration!(out, i, j, grid, fields_snow_free, f, ::Nothing) = nothing
+@propagate_inbounds compute_aggregated_evapotranspiration!(out, i, j, grid, fields_snow_free, f, hydrology::AbstractSurfaceHydrology) =
+    compute_aggregated_evapotranspiration!(out, i, j, grid, fields_snow_free, f, get_evapotranspiration(hydrology))
+
+"""
+    $TYPEDSIGNATURES
+
+Store the sublimation rate per unit snow-covered area `E_subl` in `snow => sublimation` (the grid-cell mean
+`f·E_subl` is the root `sublimation`); a no-op without surface hydrology, which declares that field.
+"""
+@propagate_inbounds compute_snow_tile_sublimation!(out, i, j, E_subl, ::Nothing) = nothing
+@propagate_inbounds function compute_snow_tile_sublimation!(out, i, j, E_subl, ::AbstractSurfaceHydrology)
+    out.snow_tile_sublimation[i, j, end] = E_subl
     return nothing
 end
 
@@ -539,7 +600,8 @@ Aggregate the snow-free (`fields_snow_free`) and snow-covered (`fields_snow`) su
   `latent_heat_flux` as `f·Xˢⁿ + (1 − f)·Xˢᶠ` (see [`tile_weighted_mean`](@ref));
 - `ground_heat_flux` as the snow-free `Gˢᶠ` (see [`compute_aggregated_ground_heat_flux!`](@ref));
 - the snow-top fluxes `snow_surface_heat_flux`, `snow_melt_energy_flux`, and `sublimation` (see
-  [`compute_snow_tile_fluxes!`](@ref));
+  [`compute_snow_tile_fluxes!`](@ref)), and the per-area `snow => sublimation`;
+- the evapotranspiration fluxes as `(1 − f)·Eˢᶠ` (see [`compute_aggregated_evapotranspiration!`](@ref));
 - the radiative skin temperature `T_rad` in `skin_temperature` (see
   [`compute_radiative_skin_temperature`](@ref)), from the aggregated longwave radiation and the blended
   emissivity.
@@ -553,13 +615,16 @@ The surface energy is conserved by construction: the area-weighted demand of the
         seb::SurfaceEnergyBalance,
         constants::PhysicalConstants,
         atmos::AbstractAtmosphere,
+        hydrology::Optional{AbstractSurfaceHydrology},
         snow::AbstractSnow
     )
     f = snow_cover_fraction(i, j, grid, fields, snow)
     compute_aggregated_radiative_fluxes!(out, i, j, grid, fields_snow_free, fields_snow, f, seb.radiative_fluxes)
     compute_aggregated_turbulent_fluxes!(out, i, j, grid, fields_snow_free, fields_snow, f, seb.turbulent_fluxes)
     compute_aggregated_ground_heat_flux!(out, i, j, grid, fields_snow_free, seb.ground_heat_flux)
-    compute_snow_tile_fluxes!(out, i, j, grid, fields_snow, f, seb, constants, atmos, snow)
+    E_subl = compute_snow_tile_fluxes!(out, i, j, grid, fields_snow, f, seb, constants, atmos, snow)
+    compute_aggregated_evapotranspiration!(out, i, j, grid, fields_snow_free, f, hydrology)
+    compute_snow_tile_sublimation!(out, i, j, E_subl, hydrology)
     # The radiative skin temperature reads the aggregated upwelling longwave radiation just stored in `out`
     compute_radiative_skin_temperature!(out, i, j, grid, fields, seb.skin_temperature, seb.radiative_fluxes, seb.albedo, constants, atmos)
     return out
@@ -613,11 +678,11 @@ end
     # Solve for the skin temperature of the snow-free tile (or of the grid cell without snow)
     solve_skin_temperature!(out, i, j, grid, fields, tile, seb.skin_temperature, seb, constants, atmos, hydrology, snow)
     if !isnothing(hydrology)
-        # Recompute the evapotranspiration component fluxes from the final skin temperature; `snow` scales
-        # them by the snow-free area fraction
+        # Recompute the evapotranspiration component fluxes from the final skin temperature; with snow, these
+        # are the fields of the snow-free tile, per unit snow-free area
         evtr = get_evapotranspiration(hydrology)
         out_evtr = auxiliary_fields(fields, evtr)
-        compute_evapotranspiration_fluxes!(out_evtr, i, j, grid, fields, evtr, constants, atmos, snow)
+        compute_evapotranspiration_fluxes!(out_evtr, i, j, grid, fields, evtr, constants, atmos)
     end
     # Recompute the fluxes from the final skin temperature
     compute_surface_energy_fluxes!(out, i, j, grid, fields, tile, seb, constants, atmos, hydrology, snow)
@@ -645,10 +710,21 @@ end
         seb::SurfaceEnergyBalance,
         constants::PhysicalConstants,
         atmos::AbstractAtmosphere,
+        hydrology::Optional{AbstractSurfaceHydrology},
         snow::AbstractSnow
     )
     i, j = @index(Global, NTuple)
-    compute_surface_tile_aggregation!(out, i, j, grid, fields, fields_snow_free, fields_snow, seb, constants, atmos, snow)
+    compute_surface_tile_aggregation!(out, i, j, grid, fields, fields_snow_free, fields_snow, seb, constants, atmos, hydrology, snow)
+end
+
+@kernel inbounds = true function aggregate_evapotranspiration_kernel!(
+        out, grid, fields, fields_snow_free,
+        evtr::AbstractEvapotranspiration,
+        snow::AbstractSnow
+    )
+    i, j = @index(Global, NTuple)
+    f = snow_cover_fraction(i, j, grid, fields, snow)
+    compute_aggregated_evapotranspiration!(out, i, j, grid, fields_snow_free, f, evtr)
 end
 
 @kernel inbounds = true function compute_surface_energy_fluxes_kernel!(

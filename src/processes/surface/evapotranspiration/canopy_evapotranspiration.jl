@@ -87,6 +87,17 @@ variables(::PALADYNCanopyEvapotranspiration{NF}) where {NF} = (
     input(:ground_temperature, Ground(Top(z = Center())); default = NF(1), units = u"°C", desc = "Ground surface temperature"),
 )
 
+"""
+    $TYPEDSIGNATURES
+
+Total evapotranspiration flux (m/s liquid water) stored in `fields`: the sum of ground evaporation,
+transpiration, and canopy evaporation.
+"""
+@propagate_inbounds function total_evapotranspiration_flux(i, j, grid, fields, ::PALADYNCanopyEvapotranspiration)
+    E = fields.evaporation_ground[i, j, end] + fields.transpiration[i, j, end] + fields.evaporation_canopy[i, j, end]
+    return E
+end
+
 @propagate_inbounds function ground_evapotranspiration_flux(i, j, grid, fields, ::PALADYNCanopyEvapotranspiration)
     E_gnd = fields.evaporation_ground[i, j]
     E_trp = fields.transpiration[i, j]
@@ -124,6 +135,30 @@ function compute_auxiliary!(
     )
     out = auxiliary_fields(state, evapotranspiration)
     fields = get_fields(state, evapotranspiration, interception, atmos, soil, vegetation; except = out)
+    launch!(grid, XY, compute_auxiliary_kernel!, out, fields, evapotranspiration, interception, constants, atmos, soil, vegetation)
+    return nothing
+end
+
+"""
+    $TYPEDSIGNATURES
+
+Compute the canopy evapotranspiration on the surface `tile`: the conductances and fluxes are stored in the
+namespace of the tile (see [`auxiliary_fields`](@ref)), per unit area of the tile, and evaluated at the
+skin temperature of the tile (see [`get_fields`](@ref)).
+"""
+function compute_auxiliary!(
+        state, grid,
+        tile::AbstractSurfaceTile,
+        evapotranspiration::PALADYNCanopyEvapotranspiration,
+        interception::AbstractCanopyInterception,
+        constants::PhysicalConstants,
+        atmos::AbstractAtmosphere,
+        soil::AbstractSoil,
+        vegetation::AbstractVegetation,
+        args...
+    )
+    out = auxiliary_fields(state, tile, evapotranspiration)
+    fields = get_fields(state, tile, evapotranspiration, interception, atmos, soil, vegetation; except = out)
     launch!(grid, XY, compute_auxiliary_kernel!, out, fields, evapotranspiration, interception, constants, atmos, soil, vegetation)
     return nothing
 end
@@ -225,14 +260,16 @@ end
     $TYPEDEF
 
 Compute `transpiration`, `evaporation_ground`, and `evaporation_canopy` fluxes on `grid`
-for the given scheme `evapotranspiration` and process dependencies.
+for the given scheme `evapotranspiration` and process dependencies. The fluxes are per unit area of the
+surface they are evaluated on (the grid cell without snow, or the snow-free tile with snow); with snow,
+the grid-cell means `(1 − f_snow)·E` are formed by the surface tile aggregation (see
+[`compute_aggregated_evapotranspiration!`](@ref)).
 """
 @propagate_inbounds function compute_evapotranspiration_fluxes!(
         out, i, j, grid, fields,
         evapotranspiration::PALADYNCanopyEvapotranspiration{NF},
         constants::PhysicalConstants,
         atmos::AbstractAtmosphere,
-        snow::Optional{AbstractSnow} = nothing,
         args...
     ) where {NF}
     # Compute humidity fluxes
@@ -243,12 +280,10 @@ for the given scheme `evapotranspiration` and process dependencies.
     ρ_w = constants.material.density_water
     r = ρ_a / ρ_w # ratio of air to water density [-]
 
-    # Rescale by snow-covered fraction (if applicable) and convert to liquid water flux
-    f_snow = snow_cover_fraction(i, j, grid, fields, snow)
-    f_bare = NF(1) - f_snow
-    out.evaporation_ground[i, j, end] = f_bare * Qh_gnd * r
-    out.transpiration[i, j, end] = f_bare * Qh_trp * r
-    out.evaporation_canopy[i, j, end] = f_bare * Qh_can * r
+    # Convert to liquid water fluxes
+    out.evaporation_ground[i, j, end] = Qh_gnd * r
+    out.transpiration[i, j, end] = Qh_trp * r
+    out.evaporation_canopy[i, j, end] = Qh_can * r
     return out
 end
 
@@ -273,6 +308,22 @@ Compute the aerodynamic resistance between the ground and canopy as a function o
     end
 end
 
+"""
+    $TYPEDSIGNATURES
+
+Store the grid-cell means `(1 − f)·Eˢᶠ` of the evapotranspiration fluxes of the snow-free tile and its
+conductances in the root fields `out` (see the generic method of this function).
+"""
+@propagate_inbounds function compute_aggregated_evapotranspiration!(out, i, j, grid, fields_snow_free, f, ::PALADYNCanopyEvapotranspiration)
+    out.evaporation_ground[i, j, end] = (1 - f) * fields_snow_free.evaporation_ground[i, j, end]
+    out.transpiration[i, j, end] = (1 - f) * fields_snow_free.transpiration[i, j, end]
+    out.evaporation_canopy[i, j, end] = (1 - f) * fields_snow_free.evaporation_canopy[i, j, end]
+    out.ground_evaporation_conductance[i, j, end] = fields_snow_free.ground_evaporation_conductance[i, j, end]
+    out.canopy_evaporation_conductance[i, j, end] = fields_snow_free.canopy_evaporation_conductance[i, j, end]
+    out.transpiration_conductance[i, j, end] = fields_snow_free.transpiration_conductance[i, j, end]
+    return nothing
+end
+
 # Kernels
 
 @kernel inbounds = true function compute_auxiliary_kernel!(
@@ -283,7 +334,6 @@ end
         atmos::AbstractAtmosphere,
         soil::AbstractSoil,
         vegetation::AbstractVegetation,
-        snow::Optional{AbstractSnow} = nothing,
         args...
     )
     i, j = @index(Global, NTuple)
@@ -297,5 +347,5 @@ end
     )
     fields = merge(fields, conductances)
     # Compute ET fluxes from stored conductances
-    compute_evapotranspiration_fluxes!(out, i, j, grid, fields, evapotranspiration, constants, atmos, snow)
+    compute_evapotranspiration_fluxes!(out, i, j, grid, fields, evapotranspiration, constants, atmos)
 end

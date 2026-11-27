@@ -112,7 +112,7 @@ function variables(model::LandModel)
         variables(model.soil),
         variables(model.snow),
         variables(model.surface_energy_balance, model.snow),
-        variables(model.surface_hydrology),
+        variables(model.surface_hydrology, model.snow),
         variables(model.atmosphere),
         variables(get_initializer(model)),
     )

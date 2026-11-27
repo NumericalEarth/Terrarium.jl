@@ -95,8 +95,29 @@ end
 
     @testset "prescribed SEB with snow" begin
         model = LandModel(grid; soil, snow = SingleLayerSnow(NF), vegetation = nothing, surface_energy_balance = PrescribedSurfaceEnergyBalance(NF))
-        vars = Terrarium.variables(model)
-        @test !any(var -> isa(var, Namespace) && varname(var) ∈ (:snow, :snow_free), vars)
+        # The prescribed SEB is not tiled, but the evapotranspiration is still split into the snow-free tile,
+        # so the tile namespaces hold only the evapotranspiration variables and the snow tile sublimation
+        evtr = Terrarium.get_evapotranspiration(model.surface_hydrology)
+        evtr_names = map(varname, Terrarium.auxiliary_variables(Terrarium.variables(evtr)))
+        tile_namespaces = filter(var -> isa(var, Namespace) && varname(var) ∈ (:snow, :snow_free), Terrarium.variables(model))
+        @test map(varname, tile_namespaces) == (:snow_free, :snow)
+        @test map(varname, Terrarium.variables(tile_namespaces[1])) == evtr_names
+        @test map(varname, Terrarium.variables(tile_namespaces[2])) == (:sublimation,)
+        # The snow-free tile evaporates at the prescribed grid-cell skin temperature per unit snow-free area, and
+        # the root ground evaporation is its grid-cell mean
+        integrator = initialize(model; initializers)
+        state = integrator.state
+        set!(state.skin_temperature, 2.0)
+        set!(state.specific_humidity, 0.002)
+        Terrarium.closure!(state, model)
+        compute_auxiliary!(state, model)
+        compute_boundary_conditions!(state, model)
+        f = state.snow_cover_fraction[1, 1, end]
+        @test 0 < f < 1
+        E_sf = state.snow_free.evaporation_ground[1, 1, end]
+        @test E_sf > 0
+        @test state.evaporation_ground[1, 1, end] ≈ (1 - f) * E_sf
+        @test state.ground_evaporation_conductance[1, 1, end] == state.snow_free.ground_evaporation_conductance[1, 1, end]
     end
 end
 

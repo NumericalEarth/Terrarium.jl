@@ -41,6 +41,13 @@ evaporation conductance in `fields`.
     return Qh_gnd
 end
 
+"""
+    $TYPEDSIGNATURES
+
+Total evapotranspiration flux (m/s liquid water) stored in `fields`, i.e. the ground evaporation.
+"""
+@propagate_inbounds total_evapotranspiration_flux(i, j, grid, fields, ::BareGroundEvaporation) = fields.evaporation_ground[i, j, end]
+
 # Top-level interface methods
 
 variables(::BareGroundEvaporation) = (
@@ -61,9 +68,31 @@ function compute_auxiliary!(
         snow::Optional{AbstractSnow} = nothing,
     )
     out = auxiliary_fields(state, evaporation)
-    # merge the snow cover fraction so the ground evaporation can be scaled by the snow-free fraction
-    fields = merge(get_fields(state, evaporation, atmos, soil; except = out), get_fields(state, snow))
-    launch!(grid, XY, compute_auxiliary_kernel!, out, fields, evaporation, constants, atmos, soil, snow)
+    fields = get_fields(state, evaporation, atmos, soil; except = out)
+    launch!(grid, XY, compute_auxiliary_kernel!, out, fields, evaporation, constants, atmos, soil)
+    return nothing
+end
+
+"""
+    $TYPEDSIGNATURES
+
+Compute the bare-ground evaporation on the surface `tile`: the conductance and flux are stored in the
+namespace of the tile (see [`auxiliary_fields`](@ref)), per unit area of the tile, and evaluated at the
+skin temperature of the tile (see [`get_fields`](@ref)).
+"""
+function compute_auxiliary!(
+        state, grid,
+        tile::AbstractSurfaceTile,
+        evaporation::BareGroundEvaporation,
+        ::NoCanopyInterception,
+        constants::PhysicalConstants,
+        atmos::AbstractAtmosphere,
+        soil::Optional{AbstractSoil} = nothing,
+        snow::Optional{AbstractSnow} = nothing,
+    )
+    out = auxiliary_fields(state, tile, evaporation)
+    fields = get_fields(state, tile, evaporation, atmos, soil; except = out)
+    launch!(grid, XY, compute_auxiliary_kernel!, out, fields, evaporation, constants, atmos, soil)
     return nothing
 end
 
@@ -124,21 +153,31 @@ end
         evaporation::BareGroundEvaporation{NF},
         constants::PhysicalConstants,
         atmos::AbstractAtmosphere,
-        snow::Optional{AbstractSnow} = nothing,
     ) where {NF}
     # Compute raw evaporation flux
     Qh_gnd = compute_surface_humidity_fluxes(i, j, grid, fields, evaporation, constants, atmos)
-    # Ground evaporation occurs only over the snow-free fraction (1 − f_snow); the snow-covered fraction
-    # sublimates instead (see `compute_snow_sublimation_flux`). No scaling without snow (f_snow = 0).
-    f_snow = snow_cover_fraction(i, j, grid, fields, snow)
     # Get air/water densities
     ρ_a = air_density(i, j, grid, fields, atmos, constants)
     ρ_w = constants.material.density_water
-    # Scale Qh_gnd by snow-free fraction and and scale by air-water density ratio to get evaporative flux E_gnd
-    E_gnd = (NF(1) - f_snow) * Qh_gnd * ρ_a / ρ_w
+    # Scale by the air-water density ratio to get the evaporative flux E_gnd per unit area of the surface it
+    # is evaluated on; with snow, the grid-cell mean (1 − f_snow)·E_gnd is formed by the tile aggregation
+    E_gnd = Qh_gnd * ρ_a / ρ_w
     out.evaporation_ground[i, j, end] = E_gnd
     return out
 end
+
+"""
+    $TYPEDSIGNATURES
+
+Store the grid-cell means `(1 − f)·Eˢᶠ` of the evapotranspiration fluxes of the snow-free tile and its
+conductances in the root fields `out` (see the generic method of this function).
+"""
+@propagate_inbounds function compute_aggregated_evapotranspiration!(out, i, j, grid, fields_snow_free, f, ::BareGroundEvaporation)
+    out.evaporation_ground[i, j, end] = (1 - f) * fields_snow_free.evaporation_ground[i, j, end]
+    out.ground_evaporation_conductance[i, j, end] = fields_snow_free.ground_evaporation_conductance[i, j, end]
+    return nothing
+end
+
 # Kernels
 
 
@@ -148,7 +187,6 @@ end
         constants::PhysicalConstants,
         atmos::AbstractAtmosphere,
         soil::Optional{AbstractSoil} = nothing,
-        snow::Optional{AbstractSnow} = nothing,
     )
     i, j = @index(Global, NTuple)
 
@@ -157,6 +195,6 @@ end
     # TODO: Annoyingly, we need to explicitly add these to `fields`; need a better solution to this problem
     conductances = (ground_evaporation_conductance = out.ground_evaporation_conductance,)
     fields = merge(fields, conductances)
-    # Compute ET fluxes from stored conductances; `snow` scales ground evaporation by the snow-free fraction
-    compute_evapotranspiration_fluxes!(out, i, j, grid, fields, evapotranspiration, constants, atmos, snow)
+    # Compute ET fluxes from stored conductances
+    compute_evapotranspiration_fluxes!(out, i, j, grid, fields, evapotranspiration, constants, atmos)
 end
