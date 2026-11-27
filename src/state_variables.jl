@@ -239,6 +239,43 @@ Retrieves the `Field` from `state` matching the `name` of the given variable.
 """
 @inline get_field(state, ::Union{AbstractVariable{name}, Namespace{name}}) where {name} = getproperty(state, name)
 
+# The generation-time helper must be defined before the `@generated` method that calls it: since
+# Julia 1.12, a generated function body may only reference bindings defined before the method.
+"""
+Generation-time helper for [`get_fields`](@ref). Given the type `Vars` of a tuple of
+`AbstractVariable`s and `Namespace`s, builds an expression that retrieves all matching fields
+from `state_ex` (an expression evaluating to the state container) and `vars_ex` (an expression
+evaluating to the variable tuple). The recursion over namespaces is performed here, at expansion
+time, so that the generated body for `get_fields` contains no self-call. This is what makes the
+method type stable: a runtime self-recursive `get_fields` would otherwise trigger inference's
+recursion limiting and widen the return type of the nested namespace lookups to an abstract
+`NamedTuple`.
+"""
+function _get_fields_expr(state_ex, vars_ex, ::Type{Vars}) where {Vars}
+    types = collect(Vars.parameters)
+    names = map(varname, types)
+    # deduplicate by name (keep first occurrence), as in `deduplicate_vars`
+    unique_idx = unique(i -> names[i], eachindex(types))
+    plain_idx = filter(i -> types[i] <: AbstractVariable, unique_idx)
+    ns_idx = filter(i -> types[i] <: Namespace, unique_idx)
+    plain_names = Tuple(names[i] for i in plain_idx)
+    plain_fields = map(i -> :(get_field($state_ex, $vars_ex[$i])), plain_idx)
+    fields = :(NamedTuple{$plain_names}(tuple($(plain_fields...))))
+    isempty(ns_idx) && return fields
+    ns_names = Tuple(names[i] for i in ns_idx)
+    ns_fields = map(ns_idx) do i
+        substate, subvars = gensym(:state), gensym(:vars)
+        # `Namespace{name, Vars}` => recurse on the nested variable tuple type `Vars`
+        inner = _get_fields_expr(substate, subvars, Vars.parameters[i].parameters[2])
+        quote
+            let $substate = getproperty($state_ex, $(QuoteNode(names[i]))), $subvars = $vars_ex[$i].vars
+                $inner
+            end
+        end
+    end
+    return :(merge($fields, NamedTuple{$ns_names}(tuple($(ns_fields...)))))
+end
+
 # NOTE: use `$SIGNATURES` (not `$TYPEDSIGNATURES`) here. `$TYPEDSIGNATURES` performs return-type
 # inference via `Base.return_types`, which crashes with a `BoundsError` in `may_invoke_generator`
 # when applied to this `@generated` method on Julia 1.10, breaking the docs build.
@@ -651,37 +688,3 @@ function Base.show(io::IO, state::StateVariables{NF}) where {NF}
     return print(io, "└─ Timestepper cache: $(nameof(typeof(state.timestepper_cache)))")
 end
 
-"""
-Generation-time helper for [`get_fields`](@ref). Given the type `Vars` of a tuple of
-`AbstractVariable`s and `Namespace`s, builds an expression that retrieves all matching fields
-from `state_ex` (an expression evaluating to the state container) and `vars_ex` (an expression
-evaluating to the variable tuple). The recursion over namespaces is performed here, at expansion
-time, so that the generated body for `get_fields` contains no self-call. This is what makes the
-method type stable: a runtime self-recursive `get_fields` would otherwise trigger inference's
-recursion limiting and widen the return type of the nested namespace lookups to an abstract
-`NamedTuple`.
-"""
-function _get_fields_expr(state_ex, vars_ex, ::Type{Vars}) where {Vars}
-    types = collect(Vars.parameters)
-    names = map(varname, types)
-    # deduplicate by name (keep first occurrence), as in `deduplicate_vars`
-    unique_idx = unique(i -> names[i], eachindex(types))
-    plain_idx = filter(i -> types[i] <: AbstractVariable, unique_idx)
-    ns_idx = filter(i -> types[i] <: Namespace, unique_idx)
-    plain_names = Tuple(names[i] for i in plain_idx)
-    plain_fields = map(i -> :(get_field($state_ex, $vars_ex[$i])), plain_idx)
-    fields = :(NamedTuple{$plain_names}(tuple($(plain_fields...))))
-    isempty(ns_idx) && return fields
-    ns_names = Tuple(names[i] for i in ns_idx)
-    ns_fields = map(ns_idx) do i
-        substate, subvars = gensym(:state), gensym(:vars)
-        # `Namespace{name, Vars}` => recurse on the nested variable tuple type `Vars`
-        inner = _get_fields_expr(substate, subvars, Vars.parameters[i].parameters[2])
-        quote
-            let $substate = getproperty($state_ex, $(QuoteNode(names[i]))), $subvars = $vars_ex[$i].vars
-                $inner
-            end
-        end
-    end
-    return :(merge($fields, NamedTuple{$ns_names}(tuple($(ns_fields...)))))
-end
