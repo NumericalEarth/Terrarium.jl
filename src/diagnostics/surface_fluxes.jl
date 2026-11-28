@@ -8,15 +8,35 @@ function diagnose_skin_temperature_residual(
         state,
         model::AbstractModel,
         seb::SurfaceEnergyBalance,
-        snow::Optional{AbstractSnow} = nothing
+        args...
     )
-    return kernel_operation2D(state, model.grid, seb.skin_temperature, seb, model.constants, snow) do i, j, grid, fields, skinT::ImplicitSkinTemperature, args...
-        # Transitional (Phase 5 of the snow tiling plan reports the residual per tile): with snow, the
-        # single grid-cell skin temperature inverts the area-weighted blend of the conduction relations
-        Ts_implicit = compute_skin_temperature(i, j, grid, fields, skinT, args...)
-        Ts_prev = state.skin_temperature[i, j, end]
+    return kernel_operation2D(state, model.grid, seb.skin_temperature, seb, model.constants) do i, j, grid, fields, skinT::ImplicitSkinTemperature, args...
+        Ts_implicit = compute_skin_temperature(i, j, grid, fields, SnowFree(), skinT, args...)
+        Ts_prev = fields.skin_temperature[i, j, end]
         return Ts_prev - Ts_implicit
     end
+end
+
+"""
+    $TYPEDSIGNATURES
+
+With snow, return a `KernelFunctionOperation` that computes the skin temperature residual of the snow-free
+tile over all grid cells.
+"""
+function diagnose_skin_temperature_residual(
+        state,
+        model::AbstractModel,
+        seb::SurfaceEnergyBalance,
+        snow::AbstractSnow
+    )
+    fields = get_fields(state, SnowFree(), seb, snow)
+    function snow_free_skin_temperature_residual(i, j, grid, fields, skinT::ImplicitSkinTemperature, args...)
+        Ts_implicit = compute_skin_temperature(i, j, grid, fields, SnowFree(), skinT, args...)
+        Ts_prev = fields.skin_temperature[i, j, end]
+        return Ts_prev - Ts_implicit
+    end
+    location = (Center, Center, Nothing)
+    return KernelFunctionOperation{location...}(snow_free_skin_temperature_residual, ground_domain(model.grid), fields, seb.skin_temperature, seb, model.constants, snow)
 end
 
 """

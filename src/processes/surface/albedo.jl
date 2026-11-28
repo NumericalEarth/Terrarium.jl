@@ -54,7 +54,9 @@ likewise. See the methods of [`compute_albedo`](@ref) for [`SnowFree`](@ref) and
 
 The grid-cell values computed in [`compute_auxiliary!`](@ref) and stored in `albedo` and `emissivity`
 are the area-weighted blend `α = (1 − f_snow)·αˢᶠ + f_snow·αˢⁿ`, where `f_snow` is the snow-covered area
-fraction of the optional snow component passed to `compute_auxiliary!` (zero without snow).
+fraction of the optional snow component passed to `compute_auxiliary!` (zero without snow). With snow, the
+tile values `αˢᶠ` and `αˢⁿ` (and the emissivities) are also stored in the `albedo` and `emissivity` of the
+`snow_free` and `snow` tile namespaces, from which the surface energy balance of each tile reads them.
 
 The background albedo of bare ground varies linearly with the moisture of the uppermost soil layer
 between a dry and a wet value, `α_bg = α_dry + (α_wet − α_dry)·w`, where the relative ground wetness
@@ -103,6 +105,29 @@ function compute_auxiliary!(
     out = auxiliary_fields(state, albedo)
     fields = get_fields(state, albedo, vegetation, snow, soil; except = out)
     launch!(grid, XY, compute_albedo_kernel!, out, fields, albedo, vegetation, snow, soil)
+    return nothing
+end
+
+"""
+    $TYPEDSIGNATURES
+
+Diagnose the albedo and emissivity of the surface `tile` (see the methods of [`compute_albedo`](@ref) for
+[`SnowFree`](@ref) and [`SnowCovered`](@ref)) and store them in the `albedo` and `emissivity` of the tile
+namespace `nameof(tile)`. The grid-cell (root) values are computed separately by the launch without a tile
+marker.
+"""
+function compute_auxiliary!(
+        state, grid,
+        albedo::DiagnosticAlbedo,
+        tile::AbstractSurfaceTile,
+        vegetation::Optional{AbstractVegetation},
+        snow::AbstractSnow,
+        soil::Optional{AbstractSoil} = nothing,
+        args...
+    )
+    out = auxiliary_fields(state, tile, albedo)
+    fields = get_fields(state, albedo, vegetation, snow, soil; except = out)
+    launch!(grid, XY, compute_tile_albedo_kernel!, out, fields, tile, albedo, vegetation, snow, soil)
     return nothing
 end
 
@@ -204,8 +229,7 @@ are weighted by the snow-covered area fraction
         soil::Optional{AbstractSoil} = nothing,
         args...
     ) where {NF}
-    # Transitional (Phase 3 of the snow tiling plan stores the tile values in the tile namespaces and
-    # forms the grid-cell values in the aggregation): blend the tile values by the snow-covered fraction
+    # Blend the tile values by the snow-covered area fraction
     f_snow = snow_cover_fraction(i, j, grid, fields, snow)
     α_sf, ϵ_sf = compute_albedo(i, j, grid, fields, SnowFree(), albedo, vegetation, snow, soil)
     α_sn, ϵ_sn = compute_albedo(i, j, grid, fields, SnowCovered(), albedo, vegetation, snow, soil)
@@ -249,9 +273,37 @@ auxiliary output fields `out`.
     return nothing
 end
 
+"""
+    $TYPEDSIGNATURES
+
+Compute the albedo and emissivity of the surface `tile` (see the methods of [`compute_albedo`](@ref) for
+[`SnowFree`](@ref) and [`SnowCovered`](@ref)) and store them into the auxiliary output fields `out` of the
+tile.
+"""
+@propagate_inbounds function compute_albedo!(
+        out, i, j, grid, fields,
+        tile::AbstractSurfaceTile,
+        albedo::DiagnosticAlbedo,
+        vegetation::Optional{AbstractVegetation},
+        snow::AbstractSnow,
+        soil::Optional{AbstractSoil} = nothing,
+        args...
+    )
+    α, ϵ = compute_albedo(i, j, grid, fields, tile, albedo, vegetation, snow, soil)
+    out.albedo[i, j, end] = α
+    out.emissivity[i, j, end] = ϵ
+    return nothing
+end
+
 # Kernels
 
 @kernel inbounds = true function compute_albedo_kernel!(out, grid, fields, albedo::DiagnosticAlbedo, args::Vararg{Any, N}) where {N}
     i, j = @index(Global, NTuple)
     compute_albedo!(out, i, j, grid, fields, albedo, args...)
+end
+
+# Separate kernel for the tile launch: `@kernel` does not support multiple methods of one kernel
+@kernel inbounds = true function compute_tile_albedo_kernel!(out, grid, fields, tile::AbstractSurfaceTile, albedo::DiagnosticAlbedo, args::Vararg{Any, N}) where {N}
+    i, j = @index(Global, NTuple)
+    compute_albedo!(out, i, j, grid, fields, tile, albedo, args...)
 end

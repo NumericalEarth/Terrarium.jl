@@ -134,28 +134,31 @@ end
     # partial snow cover, so that both tiles contribute to the blends
     @test 0 < f < 1
 
+    # Tile fields: the tile namespace merged with the shared root fields
+    fields_sf = get_fields(state, SnowFree(), seb, atmos, hydrology, snow)
+    fields_sn = get_fields(state, SnowCovered(), seb, atmos, hydrology, snow)
+
     @testset "skin temperature inverses" begin
-        G₀ = state.surface_net_radiation[1, 1] + state.sensible_heat_flux[1, 1] + state.latent_heat_flux[1, 1]
+        # demands of the two tiles, each from its own stored fluxes
+        G₀_sf = state.snow_free.surface_net_radiation[1, 1] + state.snow_free.sensible_heat_flux[1, 1] + state.snow_free.latent_heat_flux[1, 1]
+        G₀_sn = state.snow.surface_net_radiation[1, 1] + state.snow.sensible_heat_flux[1, 1] + state.snow.latent_heat_flux[1, 1]
         Tg, κg, Δzg = Terrarium.ground_thermal_interface(1, 1, grid, state, skinT)
         Tsnow, κsnow, dsnow = Terrarium.snow_thermal_interface(1, 1, grid, state, snow, constants)
         @test Tsnow ≈ state.snow_temperature[1, 1, 1]
-        Ts_sf = Terrarium.compute_skin_temperature(1, 1, grid, state, SnowFree(), skinT, seb, constants, snow)
-        Ts_sn = Terrarium.compute_skin_temperature(1, 1, grid, state, SnowCovered(), skinT, seb, constants, snow)
-        # the snow-free tile ignores the snow component
-        @test Terrarium.compute_skin_temperature(1, 1, grid, state, SnowFree(), skinT, seb, constants, nothing) == Ts_sf
+        Ts_sf = Terrarium.compute_skin_temperature(1, 1, grid, fields_sf, SnowFree(), skinT, seb, constants, snow)
+        Ts_sn = Terrarium.compute_skin_temperature(1, 1, grid, fields_sn, SnowCovered(), skinT, seb, constants, snow)
+        # the snow-free tile ignores the snow component and coincides with the grid cell without snow
+        @test Terrarium.compute_skin_temperature(1, 1, grid, fields_sf, SnowFree(), skinT, seb, constants, nothing) == Ts_sf
+        @test Terrarium.compute_skin_temperature(1, 1, grid, fields_sf, skinT, seb, constants, nothing) == Ts_sf
         # snow-free tile: invert the ground conduction
-        @test Ts_sf ≈ Tg - G₀ * Δzg / (2κg)
+        @test Ts_sf ≈ Tg - G₀_sf * Δzg / (2κg)
         # snow tile: invert the snow conduction alone, independently of the snow cover fraction
-        @test Ts_sn ≈ Tsnow - G₀ * dsnow / (2κsnow)
-        @test 2κsnow * (Tsnow - Ts_sn) / dsnow ≈ G₀
-        # the blended inverse reproduces the area-weighted conduction relation of the single solve
-        A = (1 - f) * 2κg / Δzg + f * 2κsnow / dsnow
-        B = (1 - f) * 2κg / Δzg * Tg + f * 2κsnow / dsnow * Tsnow
-        Ts_blend = Terrarium.compute_skin_temperature(1, 1, grid, state, skinT, seb, constants, snow)
-        @test Ts_blend ≈ (B - G₀) / A
-        @test Terrarium.compute_skin_temperature(1, 1, grid, state, skinT, seb, constants, nothing) == Ts_sf
-        # the solved grid-cell skin temperature is the root of the blended relation
-        @test state.skin_temperature[1, 1] ≈ Ts_blend atol = 1.0e-6
+        @test Ts_sn ≈ Tsnow - G₀_sn * dsnow / (2κsnow)
+        @test 2κsnow * (Tsnow - Ts_sn) / dsnow ≈ G₀_sn
+        # the solved snow-free skin temperature is the root of its own relation
+        @test state.snow_free.skin_temperature[1, 1] ≈ Ts_sf atol = 1.0e-6
+        # the snow tile skin temperature never exceeds the melting point
+        @test state.snow.skin_temperature[1, 1] <= 0
     end
 
     @testset "latent heat fluxes" begin
@@ -164,18 +167,21 @@ end
         L_sg = constants.thermodynamics.latent_heat_sublimation
         ρ_w = constants.material.density_water
         evtr = Terrarium.get_evapotranspiration(hydrology)
-        Q_h = Terrarium.compute_surface_humidity_flux(1, 1, grid, state, evtr, constants, atmos)
-        LE_sf = Terrarium.compute_latent_heat_flux(1, 1, grid, state, SnowFree(), tur, skinT, constants, atmos, hydrology, snow)
-        LE_sn = Terrarium.compute_latent_heat_flux(1, 1, grid, state, SnowCovered(), tur, skinT, constants, atmos, hydrology, snow)
-        # snow-free tile: evapotranspiration latent flux, unweighted
+        Q_h = Terrarium.compute_surface_humidity_flux(1, 1, grid, fields_sf, evtr, constants, atmos)
+        LE_sf = Terrarium.compute_latent_heat_flux(1, 1, grid, fields_sf, SnowFree(), tur, skinT, constants, atmos, hydrology, snow)
+        LE_sn = Terrarium.compute_latent_heat_flux(1, 1, grid, fields_sn, SnowCovered(), tur, skinT, constants, atmos, hydrology, snow)
+        # snow-free tile: evapotranspiration latent flux at its own skin temperature, unweighted
         @test LE_sf ≈ L_lv * ρₐ * Q_h
-        # snow tile: sublimation latent flux, unweighted
-        E_subl = Terrarium.compute_snow_sublimation_flux(1, 1, grid, state, snow, atmos, constants, skinT)
+        @test state.snow_free.latent_heat_flux[1, 1] ≈ LE_sf
+        # snow tile: sublimation latent flux at its own skin temperature, unweighted
+        E_subl = Terrarium.compute_snow_sublimation_flux(1, 1, grid, fields_sn, snow, atmos, constants, skinT)
         @test LE_sn ≈ ρ_w * L_sg * E_subl
-        # the grid-cell latent heat flux is their area-weighted blend
-        @test Terrarium.compute_latent_heat_flux(1, 1, grid, state, tur, skinT, constants, atmos, hydrology, snow) ≈ (1 - f) * LE_sf + f * LE_sn
-        @test Terrarium.compute_latent_heat_flux(1, 1, grid, state, tur, skinT, constants, atmos, hydrology, nothing) == LE_sf
+        @test state.snow.latent_heat_flux[1, 1] ≈ LE_sn
+        # the grid-cell latent heat flux is the area-weighted mean of the tiles
+        @test Terrarium.compute_latent_heat_flux(1, 1, grid, fields_sf, tur, skinT, constants, atmos, hydrology, nothing) == LE_sf
         @test state.latent_heat_flux[1, 1] ≈ (1 - f) * LE_sf + f * LE_sn
+        # the grid-cell sublimation is the snow tile's, weighted by the snow-covered fraction
+        @test state.sublimation[1, 1, end] ≈ f * E_subl
         # without surface hydrology, the snow-free latent flux is the saturated bare-ground flux
         Tₛ = state.skin_temperature[1, 1]
         rₐ = Terrarium.aerodynamic_resistance(1, 1, grid, state, atmos)
@@ -203,6 +209,11 @@ end
         @test α_cell ≈ (1 - f) * α_sf + f * α_sn
         @test ϵ_cell ≈ (1 - f) * ϵ_sf + f * ϵ_sn
         @test Terrarium.compute_albedo(1, 1, grid, state, albedo, vegetation, nothing, soil) == (α_sf, ϵ_sf)
+        # the tile namespaces hold the tile values
+        @test state.snow_free.albedo[1, 1] ≈ α_sf
+        @test state.snow_free.emissivity[1, 1] ≈ ϵ_sf
+        @test state.snow.albedo[1, 1] == α_sn
+        @test state.snow.emissivity[1, 1] == ϵ_sn
         compute_auxiliary!(state, grid, albedo, vegetation, snow, soil)
         @test state.albedo[1, 1] ≈ (1 - f) * α_sf + f * α_sn
         @test state.emissivity[1, 1] ≈ (1 - f) * ϵ_sf + f * ϵ_sn

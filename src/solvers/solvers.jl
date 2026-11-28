@@ -11,16 +11,26 @@ where `indices` are the grid indices passed to [`solve!`](@ref) and directly
 return the scalar residual. If an analytical derivative is provided via `dfunc`,
 it should follow the same signature as `func` and return the derivative of
 the residual with respect to the target.
+
+The optional `offset` shifts the variable in which a solver iterates, `x = target + offset`,
+while the `target` field keeps its own units; e.g. `offset = 273.15` iterates a temperature
+stored in °C in Kelvin. This matters for solvers whose steps are bounded relative to the
+magnitude of the iterate (see [`RootSolver`](@ref)), which cannot move away from an iterate at
+zero. The residual and the root are unaffected. The default `false` is an additive identity
+for any number type.
 """
-struct ObjectiveFunction{target, F, DF}
+struct ObjectiveFunction{target, F, DF, O}
     "Objective function for the nonlinear solver"
     func::F
 
     "Optional analytical derivative of the objective function"
     dfunc::DF
 
-    ObjectiveFunction(func, dfunc, target::Symbol) = new{target, typeof(func), typeof(dfunc)}(func, dfunc)
-    ObjectiveFunction(func, target::Symbol) = ObjectiveFunction(func, nothing, target)
+    "Offset of the iteration variable from the target field, `x = target + offset`"
+    offset::O
+
+    ObjectiveFunction(func, dfunc, target::Symbol; offset = false) = new{target, typeof(func), typeof(dfunc), typeof(offset)}(func, dfunc, offset)
+    ObjectiveFunction(func, target::Symbol; offset = false) = ObjectiveFunction(func, nothing, target; offset)
 end
 
 @propagate_inbounds (func::ObjectiveFunction)(args...) = func.func(args...)

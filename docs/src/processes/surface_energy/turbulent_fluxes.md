@@ -105,12 +105,11 @@ compute_sensible_heat_flux
 The latent heat flux is computed via a unified interface for both standalone flux calculations as well as coupling with [`evapotranpsiration`](@ref "Evapotranspiration"):
 
 ```@docs; canonical = false
-compute_latent_heat_flux(i, j, grid, fields, tur::DiagnosedTurbulentFluxes{NF}, skinT::AbstractSkinTemperature, constants::PhysicalConstants, atmos::AbstractAtmosphere, surface_hydrology::Optional{AbstractSurfaceHydrology}, snow::AbstractSnow) where {NF}
-compute_latent_heat_flux(i, j, grid, fields, tur::DiagnosedTurbulentFluxes, skinT::AbstractSkinTemperature, constants::PhysicalConstants, atmos::AbstractAtmosphere, surface_hydrology::Optional{AbstractSurfaceHydrology}, ::Nothing)
+compute_latent_heat_flux(i, j, grid, fields, tur::DiagnosedTurbulentFluxes, skinT::AbstractSkinTemperature, constants::PhysicalConstants, atmos::AbstractAtmosphere, surface_hydrology::Optional{AbstractSurfaceHydrology}, args...)
 compute_latent_heat_flux(::DiagnosedTurbulentFluxes, Q_h, ρₐ, L)
 ```
 
-The grid-cell latent heat flux above blends the latent heat fluxes of the snow-free and snow-covered tiles by the snow-covered area fraction:
+With snow, the latent heat flux is computed per surface tile, as the evapotranspiration flux on the snow-free tile and the sublimation flux on the snow-covered tile, each at the skin temperature of the tile; the grid-cell latent heat flux is their area-weighted mean, formed by the aggregation of [`solve_surface_energy_balance!`](@ref):
 
 ```@docs; canonical = false
 compute_latent_heat_flux(i, j, grid, fields, ::SnowFree, tur::DiagnosedTurbulentFluxes{NF}, skinT::AbstractSkinTemperature, constants::PhysicalConstants, atmos::AbstractAtmosphere, surface_hydrology::Optional{AbstractSurfaceHydrology}, snow::Optional{AbstractSnow}) where {NF}
@@ -127,7 +126,7 @@ specific_humidity_difference
 
 ## Kernel functions
 
-The fused surface-energy-balance kernel stores the turbulent fluxes through [`compute_turbulent_fluxes!`](@ref): the [`DiagnosedTurbulentFluxes`](@ref) variant computes and stores the sensible and latent heat fluxes, while the [`PrescribedTurbulentFluxes`](@ref) variant is a no-op because the fluxes are supplied as input fields.
+The fused surface-energy-balance kernels store the turbulent fluxes of each surface tile through [`compute_turbulent_fluxes!`](@ref): the [`DiagnosedTurbulentFluxes`](@ref) variant computes and stores the sensible and latent heat fluxes, while the [`PrescribedTurbulentFluxes`](@ref) variant is a no-op because the fluxes are supplied as input fields. The standalone `compute_auxiliary!` launch above operates on the grid-cell state and is valid only without snow.
 
 ```@docs; canonical = false
 compute_turbulent_fluxes!

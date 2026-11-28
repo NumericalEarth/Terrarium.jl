@@ -293,3 +293,9 @@ Verification beyond the tests:
   Added: the Noah-MP and JULES precedents, the restriction of the standalone flux launches and of the prescribed path, the solver seeding and the 0 °C kink, the stored tile demand and the `snow_melt_energy_flux` diagnostic, the melt-out energy and two-solve cost limitations, the patchy-snow and water-closure tests, and the column melt test as a unit test with a melt-to-runoff check.
 
   > Ok write this up as revision 1. However, for ET, I would suggest trying to rewrite it so that it is also separated between snow-covered and snow-free with the fractional blending applied afterwards.
+- Rev 2 (2026-11-27, Claude Opus 5.5 (claude-opus-5-5), Claude Code): deviations found while implementing Phase 3; physics unchanged.
+  The Newton iteration of the default `RootSolver` (RootSolvers.jl) bounds its steps by `20·(|x| + √eps)` about the iterate, so a skin temperature solved in °C cannot leave a seed at or near exactly 0 °C, where a melting snow tile sits.
+  `ObjectiveFunction` gains an `offset` (default `false`, the additive identity) by which the `RootSolver` shifts its iteration variable, and both tile solves iterate in Kelvin (`offset = 273.15 K`, see `skin_temperature_objective`); the snow tile is still seeded from `min(Tₛˢⁿ_prev, 0 °C)` as planned.
+  The seeding of the tile skin temperatures from the ground temperature in `initialize!` (item 7) is moved forward from Phase 5 to Phase 3, so that the first tile solves start from a physical guess instead of 0 °C.
+  The sublimation `f·E_subl(Tₛˢⁿ)` and the snow-top flux `f·Q_topˢⁿ` are written by the aggregation in Phase 3 (item 6 of Phase 4 is thereby partly done); `compute_snow_interface_fluxes!` keeps computing them, in their conductive form, only for the untiled `PrescribedSurfaceEnergyBalance`.
+  `snow_melt_energy_flux` is set to exactly zero while the snow tile is below the melting point, rather than to the solver-tolerance difference `Q_topˢⁿ − Gˢⁿ`.

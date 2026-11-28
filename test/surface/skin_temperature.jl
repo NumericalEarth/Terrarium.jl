@@ -14,19 +14,7 @@ inside this function from keyword arguments.
 Named tuple with fields: `skin_temperature`, `residual`, `net_radiation`, `latent_heat_flux`,
 `sensible_heat_flux`, `ground_heat_flux`.
 """
-blended_skin_temperature_inverse(state, grid, skinT, seb, constants, ::Nothing) =
-    Terrarium.compute_skin_temperature(1, 1, grid, state, SnowFree(), skinT, seb, constants, nothing)
-
-function blended_skin_temperature_inverse(state, grid, skinT, seb, constants, snow::Terrarium.AbstractSnow)
-    Ts_sf = Terrarium.compute_skin_temperature(1, 1, grid, state, SnowFree(), skinT, seb, constants, snow)
-    Ts_sn = Terrarium.compute_skin_temperature(1, 1, grid, state, SnowCovered(), skinT, seb, constants, snow)
-    _, κg, Δzg = Terrarium.ground_thermal_interface(1, 1, grid, state, skinT)
-    _, κsnow, dsnow = Terrarium.snow_thermal_interface(1, 1, grid, state, snow, constants)
-    f = state.snow_cover_fraction[1, 1, 1]
-    w_sf = (1 - f) * 2 * κg / Δzg
-    w_sn = f * 2 * κsnow / dsnow
-    return (w_sf * Ts_sf + w_sn * Ts_sn) / (w_sf + w_sn)
-end
+has_surface_tiles(state) = :snow_free ∈ Terrarium.namespace_names(state)
 
 function test_skin_temperature_solve!(
         state,
@@ -56,8 +44,13 @@ function test_skin_temperature_solve!(
     set!(state.specific_humidity, NF(relative_humidity * specific_humidity_saturation))
     set!(state.windspeed, NF(windspeed))
     # Seed the implicit solve with a physical initial guess (the ground temperature),
-    # mirroring the SEB initializer used in the coupled model.
+    # mirroring the SEB initializer used in the coupled model. With snow, seed the snow-free tile
+    # likewise and the snow tile at or below the melting point.
     set!(state.skin_temperature, ground_temperature)
+    if has_surface_tiles(state)
+        set!(state.snow_free.skin_temperature, ground_temperature)
+        set!(state.snow.skin_temperature, min(ground_temperature, zero(NF)))
+    end
     set!(state.ground_temperature, NF(ground_temperature))
     # Conditional settings
     if hasproperty(state, :temperature)
@@ -80,24 +73,47 @@ function test_skin_temperature_solve!(
     @test all(isfinite.(state.skin_temperature)) && all(state.skin_temperature .> -100) && all(state.skin_temperature .< 100)
 
     # Check convergence in temperature space, mirroring what `compute_skin_temperature_residual!`
-    # computes: the atmosphere-side demand (R_net + H_s + H_l) inverted through the snow-free (ground) and,
-    # with snow, snow-covered conduction relations, blended by their area-weighted conductances, should
-    # reproduce the current skin temperature. Also check that the
-    # *stored* `ground_heat_flux` is the explicit bare-ground conductive flux at that Ts (see the
-    # `ImplicitSkinTemperature`-specific `compute_ground_heat_flux` in ground_heat_flux.jl).
+    # computes: the atmosphere-side demand (R_net + H + LE) inverted through the conduction relation
+    # should reproduce the current skin temperature. Also check that the *stored* `ground_heat_flux` is the
+    # explicit conductive flux at that Ts (see the `ImplicitSkinTemperature`-specific
+    # `compute_ground_heat_flux` in ground_heat_flux.jl). With snow, this holds for the snow-free tile
+    # (ground conduction) and, unless it is limited to the melting point, the snow tile (snow conduction),
+    # each with its own fields; the grid-cell ground heat flux is the snow-free tile's.
     seb = model.surface_energy_balance
     skinT = seb.skin_temperature
+    constants = model.constants
     snow = hasproperty(model, :snow) ? model.snow : nothing
-    Tg, κg, Δzg = Terrarium.ground_thermal_interface(1, 1, grid, state, skinT)
+    tiled = has_surface_tiles(state)
+    # fields of the snow-free tile (or of the grid cell without snow)
+    fields = tiled ? get_fields(state, SnowFree(), seb, model.atmosphere, snow) : state
+    Tg, κg, Δzg = Terrarium.ground_thermal_interface(1, 1, grid, fields, skinT)
+    Ts_sf = fields.skin_temperature[1, 1]
+    G = fields.ground_heat_flux[1, 1]
+    G_gradient = 2 * κg * (Tg - Ts_sf) / Δzg
+    Ts_implicit = Terrarium.compute_skin_temperature(1, 1, grid, fields, SnowFree(), skinT, seb, constants, snow)
+    Ts_residual = Ts_sf - Ts_implicit
+    G_residual = G - G_gradient
     Ts = state.skin_temperature[1, 1]
-    G = state.ground_heat_flux[1, 1]
-    G_gradient = 2 * κg * (Tg - Ts) / Δzg
     R_net = state.surface_net_radiation[1, 1]
     H_s = state.sensible_heat_flux[1, 1]
     H_l = state.latent_heat_flux[1, 1]
-    Ts_implicit = blended_skin_temperature_inverse(state, grid, skinT, seb, model.constants, snow)
-    Ts_residual = Ts - Ts_implicit
-    G_residual = G - G_gradient
+    if tiled
+        # the grid-cell ground heat flux is the snow-free tile's
+        @test state.ground_heat_flux[1, 1] == G
+        # snow tile: at or below the melting point, converged unless limited, and melting only when limited
+        fields_sn = get_fields(state, SnowCovered(), seb, model.atmosphere, snow)
+        Ts_sn = fields_sn.skin_temperature[1, 1]
+        Tsnow, κsnow, dsnow = Terrarium.snow_thermal_interface(1, 1, grid, fields_sn, snow, constants)
+        @test Ts_sn <= 0
+        @test fields_sn.ground_heat_flux[1, 1] ≈ 2 * κsnow * (Tsnow - Ts_sn) / dsnow
+        Ts_sn_implicit = Terrarium.compute_skin_temperature(1, 1, grid, fields_sn, SnowCovered(), skinT, seb, constants, snow)
+        if Ts_sn < 0
+            @test abs(Ts_sn - Ts_sn_implicit) < tolerance
+            @test state.snow_melt_energy_flux[1, 1] == 0
+        else
+            @test state.snow_melt_energy_flux[1, 1] <= 0
+        end
+    end
 
     results = (
         skin_temperature = Ts,

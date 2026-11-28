@@ -24,3 +24,7 @@ end
 @testset "SEB: Surface tiles" begin
     include("surface_tiles.jl")
 end
+
+@testset "SEB: Tiled surface energy balance" begin
+    include("surface_tiles_solve.jl")
+end

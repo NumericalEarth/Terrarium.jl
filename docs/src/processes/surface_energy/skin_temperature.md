@@ -40,12 +40,11 @@ G^{sn}(T_s) = \frac{2 \kappa_{\text{snow}}}{d_{\text{snow}}} (T_{\text{snow}} - 
 ```
 These two inverses are computed by the methods of [`compute_skin_temperature`](@ref) for the [`SnowFree`](@ref) and [`SnowCovered`](@ref) markers. Without snow, $T_s^\star = T_s^{sf\star}$.
 
-!!! note "Transitional single solve with snow"
-    With a snow component, the surface energy balance is currently solved for a single grid-cell skin temperature, for which the two conduction relations are combined by area weighting with the snow-covered fraction $f_{\text{snow}}$, $(1 - f_{\text{snow}})\, G^{sf}(T_s) + f_{\text{snow}}\, G^{sn}(T_s) = G_0$. Since both fluxes are affine in $T_s$, the solution is the conductance-weighted mean of the two tile inverses,
-    ```math
-    T_s^\star = \frac{(1 - f_{\text{snow}}) \frac{2\kappa_s}{\Delta z_g}\, T_s^{sf\star} + f_{\text{snow}} \frac{2\kappa_{\text{snow}}}{d_{\text{snow}}}\, T_s^{sn\star}}{(1 - f_{\text{snow}}) \frac{2\kappa_s}{\Delta z_g} + f_{\text{snow}} \frac{2\kappa_{\text{snow}}}{d_{\text{snow}}}}
-    ```
-    which the grid-cell method of [`compute_skin_temperature`](@ref) forms from the two tile inverses. Keeping $G^{sf}$ and $G^{sn}$ unblended (rather than averaging the ground and snow conduction targets into a single cell-wide target) prevents the flux delivered to a thin or patchy snowpack from being diluted by the bare-ground share. The snow-free and snow-covered tiles are to be solved separately, each with its own skin temperature.
+With a snow component, each tile is solved separately for its own skin temperature: the snow-free tile for $T_s^{sf}$ with the ground conduction and the evapotranspiration latent flux, and the snow-covered tile for $T_s^{sn}$ with the snow conduction and the sublimation latent flux (see [Surface energy balance](@ref surface_energy_balance_docs) for the tile namespaces and the aggregation). The snow-covered skin temperature is limited to the melting point,
+```math
+T_s^{sn} = \min(\hat{T}_s^{sn}, 0\,°\text{C}),
+```
+where $\hat{T}_s^{sn}$ is the unconstrained root of the snow tile's energy balance. When the limit is active, the energy delivered by the atmosphere to the snow tile at $T_s^{sn}$, $-(R_{\text{net}} + H + LE)$, exceeds the energy that conduction carries into the pack, $-G^{sn}(T_s^{sn})$, and the surplus melts snow at the surface. The solve iterates in Kelvin (see [`skin_temperature_objective`](@ref)), so that it can leave a seed at exactly 0 °C, where the skin temperature of a melting snow tile sits.
 
 The residual driving the nonlinear solve is the difference between the current and implied skin temperatures,
 ```math
@@ -71,6 +70,7 @@ This configuration can be used to defer the surface energy balance to an externa
 
 ```@docs; canonical = false
 initialize!(state, grid, ::ImplicitSkinTemperature, args...)
+initialize!(state, grid, ::ImplicitSkinTemperature, ::AbstractSnow)
 ```
 
 ## Methods
@@ -85,10 +85,11 @@ default_skin_temperature_solver
 ## Kernel functions
 
 ```@docs; canonical = false
-compute_skin_temperature(i, j, grid, fields, skinT::ImplicitSkinTemperature{NF}, seb::AbstractSurfaceEnergyBalance, constants::PhysicalConstants, snow::AbstractSnow) where {NF}
-compute_skin_temperature(i, j, grid, fields, skinT::ImplicitSkinTemperature, seb::AbstractSurfaceEnergyBalance, constants::PhysicalConstants, ::Nothing)
+compute_skin_temperature(i, j, grid, fields, skinT::ImplicitSkinTemperature, seb::AbstractSurfaceEnergyBalance, constants::PhysicalConstants, args...)
 compute_skin_temperature(i, j, grid, fields, ::SnowFree, skinT::ImplicitSkinTemperature{NF}, seb::AbstractSurfaceEnergyBalance, constants::PhysicalConstants, snow::Optional{AbstractSnow}) where {NF}
 compute_skin_temperature(i, j, grid, fields, ::SnowCovered, skinT::ImplicitSkinTemperature{NF}, seb::AbstractSurfaceEnergyBalance, constants::PhysicalConstants, snow::AbstractSnow) where {NF}
 compute_skin_temperature_residual!
-solve_skin_temperature!
+skin_temperature_objective
+solve_skin_temperature!(out, i, j, grid, fields, tile::SnowFree, skinT::ImplicitSkinTemperature, seb::AbstractSurfaceEnergyBalance, constants::PhysicalConstants, args...)
+solve_skin_temperature!(out, i, j, grid, fields, tile::SnowCovered, skinT::ImplicitSkinTemperature{NF}, seb::AbstractSurfaceEnergyBalance, constants::PhysicalConstants, args...) where {NF}
 ```

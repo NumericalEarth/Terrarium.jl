@@ -82,3 +82,12 @@ compute_ground_heat_flux(i, j, grid, fields, ghf::DiagnosedGroundHeatFlux, ::Pre
 compute_ground_heat_flux(i, j, grid, fields, ::DiagnosedGroundHeatFlux, skinT::ImplicitSkinTemperature, ::AbstractSurfaceEnergyBalance)
 compute_ground_heat_flux!(out, i, j, grid, fields, ghf::DiagnosedGroundHeatFlux, skinT::AbstractSkinTemperature, seb::AbstractSurfaceEnergyBalance)
 ```
+
+With snow, the conductive heat flux below the skin is computed per surface tile: into the ground on the snow-free tile and from the snowpack on the snow-covered tile.
+
+```@docs; canonical = false
+compute_ground_heat_flux(i, j, grid, fields, ::SnowFree, ghf::DiagnosedGroundHeatFlux, skinT::AbstractSkinTemperature, seb::AbstractSurfaceEnergyBalance, constants::PhysicalConstants, snow::Optional{AbstractSnow})
+compute_ground_heat_flux(i, j, grid, fields, ::SnowCovered, ::DiagnosedGroundHeatFlux, skinT::ImplicitSkinTemperature, ::AbstractSurfaceEnergyBalance, constants::PhysicalConstants, snow::AbstractSnow)
+compute_ground_heat_flux(i, j, grid, fields, ::SnowCovered, ghf::DiagnosedGroundHeatFlux, skinT::PrescribedSkinTemperature, seb::AbstractSurfaceEnergyBalance, constants::PhysicalConstants, snow::AbstractSnow)
+compute_ground_heat_flux!(out, i, j, grid, fields, tile::AbstractSurfaceTile, ghf::DiagnosedGroundHeatFlux, skinT::AbstractSkinTemperature, seb::AbstractSurfaceEnergyBalance, constants::PhysicalConstants, snow::Optional{AbstractSnow})
+```

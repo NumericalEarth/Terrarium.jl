@@ -66,6 +66,9 @@ variables(PrescribedSurfaceEnergyBalance(Float32))
 
 ```@docs; canonical = false
 compute_auxiliary!(state, grid, seb::SurfaceEnergyBalance, vegetation::Optional{AbstractVegetation}, snow::Optional{AbstractSnow}, soil::Optional{AbstractSoil}, args...)
+compute_auxiliary!(state, grid, seb::SurfaceEnergyBalance, vegetation::Optional{AbstractVegetation}, snow::AbstractSnow, soil::Optional{AbstractSoil}, args...)
+compute_auxiliary!(state, grid, seb::PrescribedSurfaceEnergyBalance, vegetation::Optional{AbstractVegetation}, snow::AbstractSnow, soil::Optional{AbstractSoil}, args...)
+initialize!(state, grid, seb::PrescribedSurfaceEnergyBalance, ::AbstractSnow)
 ```
 
 ## Methods
@@ -73,8 +76,12 @@ compute_auxiliary!(state, grid, seb::SurfaceEnergyBalance, vegetation::Optional{
 The `SurfaceEnergyBalance` process provides two primary method interfaces:
 
 ```@docs; canonical = false
-solve_surface_energy_balance!(state, grid, seb::SurfaceEnergyBalance{NF}, constants::PhysicalConstants, atmos::AbstractAtmosphere, hydrology::Optional{AbstractSurfaceHydrology}, snow::Optional{AbstractSnow}, args...) where {NF}
+solve_surface_energy_balance!(state, grid, seb::SurfaceEnergyBalance, constants::PhysicalConstants, atmos::AbstractAtmosphere, hydrology::Optional{AbstractSurfaceHydrology}, args...)
+solve_surface_energy_balance!(state, grid, seb::SurfaceEnergyBalance, constants::PhysicalConstants, atmos::AbstractAtmosphere, hydrology::Optional{AbstractSurfaceHydrology}, snow::AbstractSnow)
+solve_surface_energy_balance!(state, grid, seb::PrescribedSurfaceEnergyBalance, constants::PhysicalConstants, atmos::AbstractAtmosphere, hydrology::Optional{AbstractSurfaceHydrology}, snow::AbstractSnow)
 ```
+
+The standalone flux launches evaluate the fluxes on the grid-cell state from the current skin temperature and are meant for configurations without snow; with a snow component, the tile fluxes are computed and aggregated by [`solve_surface_energy_balance!`](@ref) instead:
 
 ```@docs; canonical = false
 compute_surface_energy_fluxes!(state, grid, seb::SurfaceEnergyBalance, constants::PhysicalConstants, atmos::AbstractAtmosphere, hydrology::Optional{AbstractSurfaceHydrology}, args...)
@@ -105,3 +112,18 @@ auxiliary_fields(state, tile::AbstractSurfaceTile, components...)
 ```
 
 The fused kernel evaluates each flux group through a per-process *mutating* variant, so a diagnosed process computes and stores its fluxes while a prescribed one (whose fluxes are supplied as input fields) is a no-op: [`compute_radiative_fluxes!`](@ref), [`compute_turbulent_fluxes!`](@ref), and [`compute_ground_heat_flux!`](@ref). The ground heat flux is always evaluated last, since it depends on the other three flux terms.
+
+With snow, the fused kernels evaluate the fluxes of each tile, and the aggregation forms the grid-cell fields from the tile fields:
+
+```@docs; canonical = false
+compute_surface_energy_fluxes!(out, i, j, grid, fields, tile::AbstractSurfaceTile, seb::SurfaceEnergyBalance, constants::PhysicalConstants, atmos::AbstractAtmosphere, hydrology::Optional{AbstractSurfaceHydrology}, snow::Optional{AbstractSnow})
+compute_surface_energy_fluxes!(out, i, j, grid, fields, seb::SurfaceEnergyBalance, constants::PhysicalConstants, atmos::AbstractAtmosphere, hydrology::Optional{AbstractSurfaceHydrology})
+compute_surface_tile_aggregation!
+tile_weighted_mean
+compute_aggregated_radiative_fluxes!
+compute_aggregated_turbulent_fluxes!
+compute_aggregated_ground_heat_flux!
+compute_snow_tile_fluxes!
+compute_radiative_skin_temperature!
+compute_snow_top_fluxes!
+```
