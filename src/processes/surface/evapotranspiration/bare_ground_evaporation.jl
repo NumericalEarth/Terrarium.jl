@@ -50,11 +50,18 @@ Total evapotranspiration flux (m/s liquid water) stored in `fields`, i.e. the gr
 
 # Top-level interface methods
 
-variables(::BareGroundEvaporation) = (
+variables(evaporation::BareGroundEvaporation) = tuplejoin(
+    conductance_variables(evaporation),
+    (
+        auxiliary(:evaporation_ground, Ground(XY()), units = u"m/s", desc = "Ground evaporation flux in meters liquid water height"),
+        input(:skin_temperature, Surface(XY()), units = u"°C", desc = "Skin temperature of the surface"),
+    ),
+)
+
+""" $TYPEDSIGNATURES """
+conductance_variables(::BareGroundEvaporation) = (
     # Skin-driven vapor conductance β/rₐ (independent of skin temperature; held fixed during the SEB solve)
     auxiliary(:ground_evaporation_conductance, Ground(XY()), units = u"m/s", desc = "Ground evaporation vapor conductance"),
-    auxiliary(:evaporation_ground, Ground(XY()), units = u"m/s", desc = "Ground evaporation flux in meters liquid water height"),
-    input(:skin_temperature, Surface(XY()), units = u"°C", desc = "Skin temperature of the surface"),
 )
 
 """ $TYPEDSIGNATURES """
@@ -169,16 +176,16 @@ end
 """
     $TYPEDSIGNATURES
 
-Store the grid-cell means `(1 − f)·Eˢᶠ` of the evapotranspiration fluxes of the snow-free tile and its
-conductances in the root fields `out` (see the generic method of this function).
+Store the grid-cell means `(1 − f)·Eˢᶠ` of the evapotranspiration fluxes of the snow-free tile
+(`fields.snow_free`) in the root fields `out`, for the snow-covered area fraction `f` of `snow` (see the
+generic method of this function).
 """
-@propagate_inbounds function compute_aggregated_evapotranspiration!(out, i, j, grid, fields_snow_free, f, ::BareGroundEvaporation)
+@propagate_inbounds function compute_aggregated_evapotranspiration!(out, i, j, grid, fields, ::BareGroundEvaporation, snow::AbstractSnow)
+    f = snow_cover_fraction(i, j, grid, fields, snow)
     # Per-area ground evaporation of the snow-free tile
-    E_gnd = fields_snow_free.evaporation_ground[i, j, end]
+    E_gnd = fields.snow_free.evaporation_ground[i, j, end]
     # Grid-cell mean (1 − f)·Eˢᶠ
     out.evaporation_ground[i, j, end] = (1 - f) * E_gnd
-    # Conductance of the snow-free tile
-    out.ground_evaporation_conductance[i, j, end] = fields_snow_free.ground_evaporation_conductance[i, j, end]
     return nothing
 end
 

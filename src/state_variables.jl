@@ -265,10 +265,14 @@ function _get_fields_expr(state_ex, vars_ex, ::Type{Vars}) where {Vars}
     ns_names = Tuple(names[i] for i in ns_idx)
     ns_fields = map(ns_idx) do i
         substate, subvars = gensym(:state), gensym(:vars)
-        # `Namespace{name, Vars}` => recurse on the nested variable tuple type `Vars`
-        inner = _get_fields_expr(substate, subvars, Vars.parameters[i].parameters[2])
+        # Namespaces of the same name declared by several components are merged, as when the state is
+        # constructed: recurse on the joined variable tuples of all `Namespace{name, Vars}` with this name
+        same_idx = filter(j -> types[j] <: Namespace && names[j] == names[i], eachindex(types))
+        subvar_types = mapreduce(j -> collect(types[j].parameters[2].parameters), vcat, same_idx)
+        subvars_ex = :(tuplejoin($(map(j -> :($vars_ex[$j].vars), same_idx)...)))
+        inner = _get_fields_expr(substate, subvars, Tuple{subvar_types...})
         quote
-            let $substate = getproperty($state_ex, $(QuoteNode(names[i]))), $subvars = $vars_ex[$i].vars
+            let $substate = getproperty($state_ex, $(QuoteNode(names[i]))), $subvars = $subvars_ex
                 $inner
             end
         end
@@ -285,6 +289,7 @@ end
 Retrieves all `Field`s from `state` matching the names of the given variables. Any `Namespace`s
 in `vars` are resolved recursively and their fields are merged into the returned `NamedTuple`
 keyed by namespace name, with the namespace's own fields collected into a nested `NamedTuple`.
+Namespaces of the same name (e.g. declared by several components) are merged into one nested tuple.
 """
 @generated get_fields(state, vars::Tuple{Vararg{Union{AbstractVariable, Namespace}}}) = _get_fields_expr(:state, :vars, vars)
 

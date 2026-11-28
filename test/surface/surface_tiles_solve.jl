@@ -196,12 +196,12 @@ end
         root_names = map(Terrarium.varname, filter(var -> !isa(var, Terrarium.Namespace), vars))
         @test root_names == map(Terrarium.varname, Terrarium.variables(evtr))
         @test :evaporation_ground ∈ root_names
-        # no inputs in the namespaces; the snow-free tile replicates the auxiliaries, the snow tile holds the sublimation
+        # no inputs in the namespaces; the snow-free tile replicates the fluxes, the snow tile holds the sublimation
         for ns in namespaces
             @test !any(var -> isa(var, Terrarium.InputVariable), Terrarium.variables(ns))
         end
-        @test map(Terrarium.varname, Terrarium.variables(namespaces[1])) == map(Terrarium.varname, Terrarium.auxiliary_variables(Terrarium.variables(evtr)))
-        @test map(Terrarium.varname, Terrarium.variables(namespaces[2])) == (:sublimation,)
+        @test map(Terrarium.varname, Terrarium.variables(namespaces[1])) == map(Terrarium.varname, Terrarium.flux_variables(evtr))
+        @test map(Terrarium.varname, Terrarium.variables(namespaces[2])) == (:sublimation_conductance, :sublimation)
     end
 end
 

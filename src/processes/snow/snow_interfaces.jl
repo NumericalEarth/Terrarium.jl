@@ -115,7 +115,7 @@ fraction `f` since the snow state is a grid-cell mean. The column (soil + snow) 
     out.soil_heat_flux[i, j, end] = f * Q_base + (one(f) - f) * G
     out.snow_basal_heat_flux[i, j, end] = f * Q_base
     # Snow-top heat flux (no-op with the tiled surface energy balance, which stores it)
-    compute_snow_top_fluxes!(out, i, j, grid, fields, f, snow, seb, constants)
+    compute_snow_top_fluxes!(out, i, j, grid, fields, snow, seb, constants)
     return nothing
 end
 

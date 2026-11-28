@@ -74,17 +74,24 @@ end
 
 # Top-level interface methods
 
-variables(::PALADYNCanopyEvapotranspiration{NF}) where {NF} = (
+variables(evapotranspiration::PALADYNCanopyEvapotranspiration{NF}) where {NF} = tuplejoin(
+    conductance_variables(evapotranspiration),
+    (
+        # Partitioned humidity fluxes (skin-driven terms refreshed from the converged skin temperature by the finalize pass)
+        auxiliary(:evaporation_canopy, Canopy(XY()); desc = "Canopy evaporation flux in meters liquid water height", units = u"m/s"),
+        auxiliary(:evaporation_ground, Ground(XY()), units = u"m/s", desc = "Ground evaporation flux in meters liquid water height"),
+        auxiliary(:transpiration, Canopy(XY()), units = u"m/s", desc = "Transpiration evaporation flux in meters liquid water height"),
+        input(:skin_temperature, Surface(XY()); units = u"°C", desc = "Skin temperature"),
+        input(:ground_temperature, Ground(Top(z = Center())); default = NF(1), units = u"°C", desc = "Ground surface temperature"),
+    ),
+)
+
+""" $TYPEDSIGNATURES """
+conductance_variables(::PALADYNCanopyEvapotranspiration) = (
     # Skin-driven vapor conductances (independent of skin temperature; held fixed during the SEB solve)
     auxiliary(:ground_evaporation_conductance, Ground(XY()); units = u"m/s", desc = "Ground evaporation vapor conductance"),
     auxiliary(:canopy_evaporation_conductance, Canopy(XY()); units = u"m/s", desc = "Canopy evaporation vapor conductance"),
     auxiliary(:transpiration_conductance, Canopy(XY()); units = u"m/s", desc = "Transpiration vapor conductance"),
-    # Partitioned humidity fluxes (skin-driven terms refreshed from the converged skin temperature by the finalize pass)
-    auxiliary(:evaporation_canopy, Canopy(XY()); desc = "Canopy evaporation flux in meters liquid water height", units = u"m/s"),
-    auxiliary(:evaporation_ground, Ground(XY()), units = u"m/s", desc = "Ground evaporation flux in meters liquid water height"),
-    auxiliary(:transpiration, Canopy(XY()), units = u"m/s", desc = "Transpiration evaporation flux in meters liquid water height"),
-    input(:skin_temperature, Surface(XY()); units = u"°C", desc = "Skin temperature"),
-    input(:ground_temperature, Ground(Top(z = Center())); default = NF(1), units = u"°C", desc = "Ground surface temperature"),
 )
 
 """
@@ -315,22 +322,20 @@ end
 """
     $TYPEDSIGNATURES
 
-Store the grid-cell means `(1 − f)·Eˢᶠ` of the evapotranspiration fluxes of the snow-free tile and its
-conductances in the root fields `out` (see the generic method of this function).
+Store the grid-cell means `(1 − f)·Eˢᶠ` of the evapotranspiration fluxes of the snow-free tile
+(`fields.snow_free`) in the root fields `out`, for the snow-covered area fraction `f` of `snow` (see the
+generic method of this function).
 """
-@propagate_inbounds function compute_aggregated_evapotranspiration!(out, i, j, grid, fields_snow_free, f, ::PALADYNCanopyEvapotranspiration)
+@propagate_inbounds function compute_aggregated_evapotranspiration!(out, i, j, grid, fields, ::PALADYNCanopyEvapotranspiration, snow::AbstractSnow)
+    f = snow_cover_fraction(i, j, grid, fields, snow)
     # Per-area fluxes of the snow-free tile
-    E_gnd = fields_snow_free.evaporation_ground[i, j, end]
-    E_trp = fields_snow_free.transpiration[i, j, end]
-    E_can = fields_snow_free.evaporation_canopy[i, j, end]
+    E_gnd = fields.snow_free.evaporation_ground[i, j, end]
+    E_trp = fields.snow_free.transpiration[i, j, end]
+    E_can = fields.snow_free.evaporation_canopy[i, j, end]
     # Grid-cell means (1 − f)·Eˢᶠ
     out.evaporation_ground[i, j, end] = (1 - f) * E_gnd
     out.transpiration[i, j, end] = (1 - f) * E_trp
     out.evaporation_canopy[i, j, end] = (1 - f) * E_can
-    # Conductances of the snow-free tile
-    out.ground_evaporation_conductance[i, j, end] = fields_snow_free.ground_evaporation_conductance[i, j, end]
-    out.canopy_evaporation_conductance[i, j, end] = fields_snow_free.canopy_evaporation_conductance[i, j, end]
-    out.transpiration_conductance[i, j, end] = fields_snow_free.transpiration_conductance[i, j, end]
     return nothing
 end
 

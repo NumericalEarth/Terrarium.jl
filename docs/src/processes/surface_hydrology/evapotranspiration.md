@@ -277,20 +277,23 @@ compute_auxiliary!(state, grid, ::PALADYNCanopyEvapotranspiration, ::AbstractCan
 ## Snow-covered and snow-free surface tiles
 
 With a snow component, each grid cell is split into a snow-free and a snow-covered surface tile (see [Surface energy balance](@ref surface_energy_balance_docs)).
-Evapotranspiration belongs to the snow-free tile: its conductances and fluxes are computed in the `snow_free` namespace, per unit snow-free area and at the snow-free skin temperature $T_s^{sf}$, without any snow-cover scaling.
+Evapotranspiration belongs to the snow-free tile: its fluxes are computed in the `snow_free` namespace, per unit snow-free area and at the snow-free skin temperature $T_s^{sf}$, without any snow-cover scaling, while its conductances, which depend on neither the snow cover nor the skin temperature, stay at the root.
 The snow-covered tile sublimates instead, as a saturated surface at the snow-covered skin temperature $T_s^{sn}$,
 
 ```math
 E_{\text{subl}} = \frac{\rho_a}{\rho_w} \frac{\Delta q(T_s^{sn})}{r_a},
 ```
 
-at the rate $E_{\text{subl}}$ per unit snow-covered area stored in `snow => sublimation`, where $\Delta q$ is taken over ice for a sub-freezing surface.
+at the rate $E_{\text{subl}}$ per unit snow-covered area stored in `snow => sublimation`, where $\Delta q$ is taken over ice for a sub-freezing surface and the vapor conductance $1 / r_a$ is stored in `snow => sublimation_conductance`, held fixed during the skin temperature solve like the conductances of the snow-free tile.
 The sublimation does not depend on the evapotranspiration scheme, and the tiled surface energy balance recomputes it at the solved skin temperature of the snow-covered tile.
-The root fields keep their names and hold the grid-cell values read by the soil, canopy, and snow processes, formed by the surface tile aggregation: the evapotranspiration fluxes as $(1 - f_{\text{snow}})\, E^{sf}$, the conductances as those of the snow-free tile, and the root `sublimation` as $f_{\text{snow}}\, E_{\text{subl}}$.
+The root flux fields keep their names and hold the grid-cell means read by the soil, canopy, and snow processes, formed by the surface tile aggregation: the evapotranspiration fluxes as $(1 - f_{\text{snow}})\, E^{sf}$ and the root `sublimation` as $f_{\text{snow}}\, E_{\text{subl}}$.
 
 ```@docs; canonical = false
 variables(evtr::AbstractEvapotranspiration, ::Nothing)
 variables(evtr::AbstractEvapotranspiration, ::AbstractSnow)
+conductance_variables
+flux_variables
+auxiliary_fields(state, tile::SnowFree, evtr::AbstractEvapotranspiration)
 variables(hydrology::SurfaceHydrology, snow::Optional{AbstractSnow})
 compute_auxiliary!(state, grid, hydrology::SurfaceHydrology, constants::PhysicalConstants, atmos::AbstractAtmosphere, soil::Optional{AbstractSoil}, vegetation::Optional{AbstractVegetation}, snow::Optional{AbstractSnow}, args...)
 compute_evapotranspiration!
@@ -298,6 +301,7 @@ compute_auxiliary!(state, grid, tile::SnowFree, evaporation::BareGroundEvaporati
 compute_auxiliary!(state, grid, tile::SnowFree, evapotranspiration::PALADYNCanopyEvapotranspiration, interception::AbstractCanopyInterception, constants::PhysicalConstants, atmos::AbstractAtmosphere, soil::AbstractSoil, vegetation::AbstractVegetation)
 compute_auxiliary!(state, grid, tile::SnowCovered, evtr::AbstractEvapotranspiration, interception::AbstractCanopyInterception, constants::PhysicalConstants, atmos::AbstractAtmosphere, args...)
 compute_aggregated_evapotranspiration!
+compute_aggregated_sublimation!
 total_evapotranspiration_flux
 ```
 
@@ -332,6 +336,9 @@ compute_evapotranspiration_fluxes!
 ```
 
 ```@docs; canonical = false
+compute_sublimation_conductance
+compute_sublimation_conductance!
+sublimation_conductance
 compute_sublimation_flux
 compute_sublimation!
 ```

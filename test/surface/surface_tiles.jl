@@ -57,6 +57,17 @@ end
         state = integrator.state
         @test :snow ∈ Terrarium.namespace_names(state)
         @test :snow_free ∈ Terrarium.namespace_names(state)
+        # get_fields merges the tile namespaces declared by the surface energy balance and the hydrology
+        seb, hydrology, snow = model.surface_energy_balance, model.surface_hydrology, model.snow
+        fields = Terrarium.get_fields(state, Terrarium.tuplejoin(Terrarium.variables(seb, snow), Terrarium.variables(hydrology, snow)))
+        @test :skin_temperature ∈ keys(fields.snow_free)
+        @test :evaporation_ground ∈ keys(fields.snow_free)
+        @test :ground_evaporation_conductance ∉ keys(fields.snow_free)
+        @test :ground_evaporation_conductance ∈ keys(fields)
+        @test :skin_temperature ∈ keys(fields.snow)
+        @test :sublimation ∈ keys(fields.snow)
+        @test :sublimation_conductance ∈ keys(fields.snow)
+        @test fields.snow.sublimation === state.snow.sublimation
         @test all(iszero, interior(state.snow_melt_energy_flux))
         for tile in (state.snow, state.snow_free)
             @test hasproperty(tile, :skin_temperature)
@@ -98,11 +109,11 @@ end
         # The prescribed SEB is not tiled, but the evapotranspiration is still split into the snow-free tile,
         # so the tile namespaces hold only the evapotranspiration variables and the snow tile sublimation
         evtr = Terrarium.get_evapotranspiration(model.surface_hydrology)
-        evtr_names = map(varname, Terrarium.auxiliary_variables(Terrarium.variables(evtr)))
+        evtr_names = map(varname, Terrarium.flux_variables(evtr))
         tile_namespaces = filter(var -> isa(var, Namespace) && varname(var) ∈ (:snow, :snow_free), Terrarium.variables(model))
         @test map(varname, tile_namespaces) == (:snow_free, :snow)
         @test map(varname, Terrarium.variables(tile_namespaces[1])) == evtr_names
-        @test map(varname, Terrarium.variables(tile_namespaces[2])) == (:sublimation,)
+        @test map(varname, Terrarium.variables(tile_namespaces[2])) == (:sublimation_conductance, :sublimation)
         # The snow-free tile evaporates at the prescribed grid-cell skin temperature per unit snow-free area, and
         # the root ground evaporation is its grid-cell mean
         integrator = initialize(model; initializers)
@@ -117,7 +128,9 @@ end
         E_sf = state.snow_free.evaporation_ground[1, 1, end]
         @test E_sf > 0
         @test state.evaporation_ground[1, 1, end] ≈ (1 - f) * E_sf
-        @test state.ground_evaporation_conductance[1, 1, end] == state.snow_free.ground_evaporation_conductance[1, 1, end]
+        # the conductances stay at the root
+        @test !hasproperty(state.snow_free, :ground_evaporation_conductance)
+        @test state.ground_evaporation_conductance[1, 1, end] > 0
     end
 end
 

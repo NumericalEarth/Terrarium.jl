@@ -215,8 +215,9 @@ saturated snow surface (see [`compute_sublimation_flux`](@ref)), `ρ_w` the dens
 latent heat of sublimation.
 
 This is the method for the snow-covered tile ([`SnowCovered`](@ref)); it is not weighted by the snow-covered
-area fraction. The `surface_hydrology` and `snow` arguments are accepted for a uniform call signature and are
-not used, since the sublimation of a saturated snow surface does not depend on the evapotranspiration scheme.
+area fraction. The vapor conductance of the snow surface is the stored `sublimation_conductance` of the tile
+with a `surface_hydrology` and `1/rₐ` without one (see [`sublimation_conductance`](@ref)); the sublimation
+of a saturated snow surface does not otherwise depend on the evapotranspiration scheme.
 """
 @propagate_inbounds function compute_latent_heat_flux(
         i, j, grid, fields,
@@ -230,7 +231,8 @@ not used, since the sublimation of a saturated snow surface does not depend on t
     ) where {NF}
     L_sg = constants.thermodynamics.latent_heat_sublimation
     ρ_w = constants.material.density_water
-    E_subl = compute_sublimation_flux(i, j, grid, fields, constants, atmos)
+    g = sublimation_conductance(i, j, grid, fields, surface_hydrology, atmos)
+    E_subl = compute_sublimation_flux(i, j, grid, fields, constants, atmos, g)
     Hₗ = ρ_w * L_sg * E_subl
     return Hₗ
 end
