@@ -16,8 +16,9 @@ dynamics are allowed except in very special cases where they must be clearly doc
 ## Language & Environment
 
 - **Julia 1.10+** | CPU and GPU (CUDA)
-- **Key packages**: KernelAbstractions.jl, CUDA.jl, Enzyme.jl
+- **Key packages**: KernelAbstractions.jl, CUDA.jl, Oceananigans.jl, Enzyme.jl
 - **Style**: Explicit imports for source code; `using Terrarium` for examples/tests
+- When running with a different Julia version than what is listed in the environment's `Manifest.toml`, always backup the existing `Manifest.toml` and rename the new one to be version-specific (`Manifest-v1.<minor>.toml`)
 
 ## Testing
 
@@ -31,6 +32,7 @@ dynamics are allowed except in very special cases where they must be clearly doc
   include("test/soil/soil_energy_tests.jl")
   ```
 - To run the full suite, use `julia --project=. -e 'using Pkg; Pkg.test()'`.
+- Run all local tests, except for Enzyme tests, with the **latest release version of Julia** (`julia +release` with juliaup)
 - Only run the Enzyme (`Pkg.test(; test_args=["enzyme"])`) or Reactant (`test/reactant/`) test suites
   locally after directly editing the respective extension modules or unit tests, or when explicitly requested.
   These tests should otherwise be left to the CI/CD pipeline.
