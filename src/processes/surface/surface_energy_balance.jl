@@ -461,9 +461,18 @@ into the grid-cell output fields `out`, for the snow-covered area fraction `f`.
         out, i, j, grid, fields_snow_free, fields_snow, f,
         ::DiagnosedRadiativeFluxes
     )
-    out.surface_shortwave_up[i, j, end] = tile_weighted_mean(f, fields_snow.surface_shortwave_up[i, j, end], fields_snow_free.surface_shortwave_up[i, j, end])
-    out.surface_longwave_up[i, j, end] = tile_weighted_mean(f, fields_snow.surface_longwave_up[i, j, end], fields_snow_free.surface_longwave_up[i, j, end])
-    out.surface_net_radiation[i, j, end] = tile_weighted_mean(f, fields_snow.surface_net_radiation[i, j, end], fields_snow_free.surface_net_radiation[i, j, end])
+    # Upwelling shortwave and longwave radiation and net radiation of the snow-covered tile
+    SW_up_snow = fields_snow.surface_shortwave_up[i, j, end]
+    LW_up_snow = fields_snow.surface_longwave_up[i, j, end]
+    R_net_snow = fields_snow.surface_net_radiation[i, j, end]
+    # ... and of the snow-free tile
+    SW_up_snow_free = fields_snow_free.surface_shortwave_up[i, j, end]
+    LW_up_snow_free = fields_snow_free.surface_longwave_up[i, j, end]
+    R_net_snow_free = fields_snow_free.surface_net_radiation[i, j, end]
+    # Grid-cell means f·Xˢⁿ + (1 − f)·Xˢᶠ
+    out.surface_shortwave_up[i, j, end] = tile_weighted_mean(f, SW_up_snow, SW_up_snow_free)
+    out.surface_longwave_up[i, j, end] = tile_weighted_mean(f, LW_up_snow, LW_up_snow_free)
+    out.surface_net_radiation[i, j, end] = tile_weighted_mean(f, R_net_snow, R_net_snow_free)
     return nothing
 end
 
@@ -477,7 +486,11 @@ radiation is aggregated.
         out, i, j, grid, fields_snow_free, fields_snow, f,
         ::PrescribedRadiativeFluxes
     )
-    out.surface_net_radiation[i, j, end] = tile_weighted_mean(f, fields_snow.surface_net_radiation[i, j, end], fields_snow_free.surface_net_radiation[i, j, end])
+    # Net radiation of the snow-covered and snow-free tiles
+    R_net_snow = fields_snow.surface_net_radiation[i, j, end]
+    R_net_snow_free = fields_snow_free.surface_net_radiation[i, j, end]
+    # Grid-cell mean f·R_netˢⁿ + (1 − f)·R_netˢᶠ
+    out.surface_net_radiation[i, j, end] = tile_weighted_mean(f, R_net_snow, R_net_snow_free)
     return nothing
 end
 
@@ -491,8 +504,15 @@ the snow-covered and snow-free tiles into the grid-cell output fields `out`.
         out, i, j, grid, fields_snow_free, fields_snow, f,
         ::DiagnosedTurbulentFluxes
     )
-    out.sensible_heat_flux[i, j, end] = tile_weighted_mean(f, fields_snow.sensible_heat_flux[i, j, end], fields_snow_free.sensible_heat_flux[i, j, end])
-    out.latent_heat_flux[i, j, end] = tile_weighted_mean(f, fields_snow.latent_heat_flux[i, j, end], fields_snow_free.latent_heat_flux[i, j, end])
+    # Sensible and latent heat fluxes of the snow-covered tile
+    H_snow = fields_snow.sensible_heat_flux[i, j, end]
+    LE_snow = fields_snow.latent_heat_flux[i, j, end]
+    # ... and of the snow-free tile
+    H_snow_free = fields_snow_free.sensible_heat_flux[i, j, end]
+    LE_snow_free = fields_snow_free.latent_heat_flux[i, j, end]
+    # Grid-cell means f·Xˢⁿ + (1 − f)·Xˢᶠ
+    out.sensible_heat_flux[i, j, end] = tile_weighted_mean(f, H_snow, H_snow_free)
+    out.latent_heat_flux[i, j, end] = tile_weighted_mean(f, LE_snow, LE_snow_free)
     return nothing
 end
 
@@ -562,9 +582,13 @@ store their grid-cell means in `out`:
     Ts_snow = skin_temperature(i, j, grid, fields_snow, skinT)
     Q_top = compute_ground_heat_flux_demand(i, j, grid, fields_snow, ghf, seb)
     G_snow = fields_snow.ground_heat_flux[i, j, end]
+    # Surface-melt surplus Q_melt = Q_topˢⁿ − Gˢⁿ (zero unless the melting-point limit is active)
     Q_melt = ifelse(Ts_snow < T_melt, zero(NF), Q_top - G_snow)
-    out.snow_surface_heat_flux[i, j, end] = f * Q_top
-    out.snow_melt_energy_flux[i, j, end] = f * Q_melt
+    # Grid-cell means f·Q_topˢⁿ and f·Q_melt
+    Q_top_mean = f * Q_top
+    Q_melt_mean = f * Q_melt
+    out.snow_surface_heat_flux[i, j, end] = Q_top_mean
+    out.snow_melt_energy_flux[i, j, end] = Q_melt_mean
     return nothing
 end
 
@@ -655,7 +679,9 @@ conductive flux `snow_surface_heat_flux = f·Gˢⁿ` at the prescribed grid-cell
         constants::PhysicalConstants
     )
     G_snow = compute_snow_surface_heat_flux(i, j, grid, fields, snow, constants)
-    out.snow_surface_heat_flux[i, j, end] = f * G_snow
+    # Grid-cell mean f·Gˢⁿ
+    G_snow_mean = f * G_snow
+    out.snow_surface_heat_flux[i, j, end] = G_snow_mean
     return nothing
 end
 

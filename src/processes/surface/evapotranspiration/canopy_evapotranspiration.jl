@@ -94,7 +94,11 @@ Total evapotranspiration flux (m/s liquid water) stored in `fields`: the sum of 
 transpiration, and canopy evaporation.
 """
 @propagate_inbounds function total_evapotranspiration_flux(i, j, grid, fields, ::PALADYNCanopyEvapotranspiration)
-    E = fields.evaporation_ground[i, j, end] + fields.transpiration[i, j, end] + fields.evaporation_canopy[i, j, end]
+    E_gnd = fields.evaporation_ground[i, j, end]
+    E_trp = fields.transpiration[i, j, end]
+    E_can = fields.evaporation_canopy[i, j, end]
+    # Total flux E = E_gnd + E_trp + E_can
+    E = E_gnd + E_trp + E_can
     return E
 end
 
@@ -315,9 +319,15 @@ Store the grid-cell means `(1 − f)·Eˢᶠ` of the evapotranspiration fluxes o
 conductances in the root fields `out` (see the generic method of this function).
 """
 @propagate_inbounds function compute_aggregated_evapotranspiration!(out, i, j, grid, fields_snow_free, f, ::PALADYNCanopyEvapotranspiration)
-    out.evaporation_ground[i, j, end] = (1 - f) * fields_snow_free.evaporation_ground[i, j, end]
-    out.transpiration[i, j, end] = (1 - f) * fields_snow_free.transpiration[i, j, end]
-    out.evaporation_canopy[i, j, end] = (1 - f) * fields_snow_free.evaporation_canopy[i, j, end]
+    # Per-area fluxes of the snow-free tile
+    E_gnd = fields_snow_free.evaporation_ground[i, j, end]
+    E_trp = fields_snow_free.transpiration[i, j, end]
+    E_can = fields_snow_free.evaporation_canopy[i, j, end]
+    # Grid-cell means (1 − f)·Eˢᶠ
+    out.evaporation_ground[i, j, end] = (1 - f) * E_gnd
+    out.transpiration[i, j, end] = (1 - f) * E_trp
+    out.evaporation_canopy[i, j, end] = (1 - f) * E_can
+    # Conductances of the snow-free tile
     out.ground_evaporation_conductance[i, j, end] = fields_snow_free.ground_evaporation_conductance[i, j, end]
     out.canopy_evaporation_conductance[i, j, end] = fields_snow_free.canopy_evaporation_conductance[i, j, end]
     out.transpiration_conductance[i, j, end] = fields_snow_free.transpiration_conductance[i, j, end]

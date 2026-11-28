@@ -42,7 +42,8 @@ end
     # Solve for the root using RootSolvers.jl, iterating in the offset variable x = target + offset
     # (the Newton steps of RootSolvers.jl are bounded by 20·(|x| + √eps), so an iterate at zero cannot move)
     offset = step_func!.offset
-    x₀ = target_field[field_indices(indices)...] + offset
+    x_target = target_field[field_indices(indices)...]
+    x₀ = x_target + offset
     method = M(x₀)
     tolerance = solver.tolerance
     result = RootSolvers.find_zero(residual!, method, solver.solution_type, tolerance, solver.max_iterations)
@@ -84,12 +85,14 @@ build_residual(
     # `indices` must be valid for `target_field`, as they are when `solve!` is called from a kernel
     offset = step_func!.offset
     function residual!(x)
-        @inbounds target_field[field_indices(indices)...] = x - offset
+        x_target = x - offset
+        @inbounds target_field[field_indices(indices)...] = x_target
         return @inbounds step_func!(out, indices..., grid, fields, func_args...; func_kwargs...)
     end
 
     function dresidual!(x)
-        @inbounds target_field[field_indices(indices)...] = x - offset
+        x_target = x - offset
+        @inbounds target_field[field_indices(indices)...] = x_target
         return @inbounds dstep_func!(out, indices..., grid, fields, func_args...; func_kwargs...)
     end
 
@@ -109,7 +112,8 @@ end
     # `indices` must be valid for `target_field`, as they are when `solve!` is called from a kernel
     offset = step_func!.offset
     function residual!(x)
-        @inbounds target_field[field_indices(indices)...] = x - offset
+        x_target = x - offset
+        @inbounds target_field[field_indices(indices)...] = x_target
         return @inbounds step_func!(out, indices..., grid, fields, func_args...; func_kwargs...)
     end
 

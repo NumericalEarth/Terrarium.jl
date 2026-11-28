@@ -173,7 +173,11 @@ Store the grid-cell means `(1 − f)·Eˢᶠ` of the evapotranspiration fluxes o
 conductances in the root fields `out` (see the generic method of this function).
 """
 @propagate_inbounds function compute_aggregated_evapotranspiration!(out, i, j, grid, fields_snow_free, f, ::BareGroundEvaporation)
-    out.evaporation_ground[i, j, end] = (1 - f) * fields_snow_free.evaporation_ground[i, j, end]
+    # Per-area ground evaporation of the snow-free tile
+    E_gnd = fields_snow_free.evaporation_ground[i, j, end]
+    # Grid-cell mean (1 − f)·Eˢᶠ
+    out.evaporation_ground[i, j, end] = (1 - f) * E_gnd
+    # Conductance of the snow-free tile
     out.ground_evaporation_conductance[i, j, end] = fields_snow_free.ground_evaporation_conductance[i, j, end]
     return nothing
 end

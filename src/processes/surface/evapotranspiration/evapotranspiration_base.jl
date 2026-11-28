@@ -132,7 +132,10 @@ the snow-covered tile (`fields_snow`), as the snow mass balance expects.
 """
 @propagate_inbounds function compute_aggregated_evapotranspiration!(out, i, j, grid, fields_snow_free, fields_snow, f, evtr::AbstractEvapotranspiration)
     compute_aggregated_evapotranspiration!(out, i, j, grid, fields_snow_free, f, evtr)
-    out.sublimation[i, j, end] = f * fields_snow.sublimation[i, j, end]
+    # Per-area sublimation of the snow-covered tile
+    E_subl = fields_snow.sublimation[i, j, end]
+    # Grid-cell mean f·E_subl
+    out.sublimation[i, j, end] = f * E_subl
     return nothing
 end
 
