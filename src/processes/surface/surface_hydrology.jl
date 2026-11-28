@@ -48,11 +48,13 @@ variables(hydrology::SurfaceHydrology, snow::Optional{AbstractSnow}) = tuplejoin
 """
     $TYPEDSIGNATURES
 
-Compute the auxiliary variables of the surface hydrology. With a `snow` component, the evapotranspiration
-belongs to the snow-free surface tile, so its launch operates on the `snow_free` namespace (see the methods
-of the evapotranspiration `compute_auxiliary!` taking a surface tile marker): the conductances and fluxes are
-stored per unit snow-free area and evaluated at the snow-free skin temperature. The grid-cell means read by the soil, canopy, and snow processes are formed
-afterwards by the surface energy balance (see [`compute_aggregated_evapotranspiration!`](@ref)).
+Compute the auxiliary variables of the surface hydrology. With a `snow` component, the evapotranspiration is
+launched per surface tile (see the methods of the evapotranspiration `compute_auxiliary!` taking a surface
+tile marker): the snow-free tile stores its conductances and fluxes in the `snow_free` namespace, per unit
+snow-free area and at the snow-free skin temperature, and the snow-covered tile stores its sublimation in the
+`snow` namespace, per unit snow-covered area and at the snow-covered skin temperature. The grid-cell means
+read by the soil, canopy, and snow processes are formed afterwards by the surface energy balance (see
+[`compute_aggregated_evapotranspiration!`](@ref)).
 """
 function compute_auxiliary!(
         state, grid,
@@ -98,5 +100,6 @@ function compute_evapotranspiration!(state, grid, hydrology::SurfaceHydrology, c
 end
 function compute_evapotranspiration!(state, grid, hydrology::SurfaceHydrology, constants, atmos, soil, vegetation, snow::AbstractSnow)
     compute_auxiliary!(state, grid, SnowFree(), hydrology.evapotranspiration, hydrology.canopy_interception, constants, atmos, soil, vegetation, snow)
+    compute_auxiliary!(state, grid, SnowCovered(), hydrology.evapotranspiration, hydrology.canopy_interception, constants, atmos, soil, vegetation, snow)
     return nothing
 end

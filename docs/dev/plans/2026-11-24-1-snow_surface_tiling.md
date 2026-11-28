@@ -305,3 +305,10 @@ Verification beyond the tests:
   The evapotranspiration namespaces are declared by the surface hydrology, which does not know the surface energy balance, so the evapotranspiration is split whenever a snow component is present, also with a `PrescribedSurfaceEnergyBalance`.
   There, the snow-free tile is evaluated at the prescribed grid-cell skin temperature, so the root means `(1 − f)·Eˢᶠ` equal the scaled fluxes of the base revision, and the prescribed solve launches a separate aggregation of the root means.
   In that configuration the root `sublimation` is still computed by `compute_snow_interface_fluxes!` at the prescribed skin temperature, and `snow => sublimation` is not written.
+- Rev 4 (2026-11-28, Claude Fable 5.1 (claude-fable-5-1), Claude Code): the sublimation moves from the snow code into the evapotranspiration on the snow-covered tile; physics unchanged.
+  `compute_snow_sublimation_flux` (snow mass balance) becomes `compute_sublimation_flux` of the evapotranspiration, which reads the `skin_temperature` in `fields` like the other evapotranspiration flux functions.
+  The surface hydrology launches the evapotranspiration `compute_auxiliary!` on both tiles: the snow-free tile computes the evapotranspiration and the snow-covered tile stores `snow => sublimation` (`compute_sublimation!`), independently of the evapotranspiration scheme.
+  The snow-covered tile solve recomputes `snow => sublimation` at the solved skin temperature, as the snow-free tile solve recomputes the evapotranspiration fluxes, and the aggregation forms the root `sublimation = f·E_subl` from the stored tile value alongside the evapotranspiration means, also for the `PrescribedSurfaceEnergyBalance`.
+  `compute_snow_interface_fluxes!` no longer writes the sublimation nor needs the atmosphere, so the root `sublimation` requires a surface hydrology, as the evapotranspiration fluxes do.
+
+  > Refactor sublimation out of the snow code and into ET on the snow-covered path. Commit this separately.

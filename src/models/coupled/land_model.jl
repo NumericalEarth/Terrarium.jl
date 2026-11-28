@@ -154,7 +154,7 @@ function compute_boundary_conditions!(state, model::LandModel)
     solve_surface_energy_balance!(state, grid, model.surface_energy_balance, model.constants, model.atmosphere, model.surface_hydrology, model.snow)
     # Diagnose the snow↔soil coupling fluxes (soil-top heat blend and snow-base flux) after the SEB, which stores
     # the snow-top flux and the sublimation; no-op without snow
-    compute_snow_interface_fluxes!(state, grid, model.snow, model.surface_energy_balance, model.soil, model.constants, model.atmosphere)
+    compute_snow_interface_fluxes!(state, grid, model.snow, model.surface_energy_balance, model.soil, model.constants)
     # Now that the soil/snow atmosphere and snow-ground fluxes are updated, we can compute the soil BCs
     compute_boundary_conditions!(state, grid, model.soil)
     return nothing

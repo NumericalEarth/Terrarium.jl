@@ -211,11 +211,12 @@ end
 
 Compute the latent heat flux at `i, j` of the snow-covered tile, i.e. the sublimation latent heat flux
 `LE = ρ_w·L_sg·E_subl` at the current skin temperature, where `E_subl` is the sublimation rate of the
-snowpack (see [`compute_snow_sublimation_flux`](@ref)), `ρ_w` the density of water, and `L_sg` the
+saturated snow surface (see [`compute_sublimation_flux`](@ref)), `ρ_w` the density of water, and `L_sg` the
 latent heat of sublimation.
 
 This is the method for the snow-covered tile ([`SnowCovered`](@ref)); it is not weighted by the snow-covered
-area fraction. The `surface_hydrology` argument is accepted for a uniform call signature and is not used.
+area fraction. The `surface_hydrology` and `snow` arguments are accepted for a uniform call signature and are
+not used, since the sublimation of a saturated snow surface does not depend on the evapotranspiration scheme.
 """
 @propagate_inbounds function compute_latent_heat_flux(
         i, j, grid, fields,
@@ -229,7 +230,7 @@ area fraction. The `surface_hydrology` argument is accepted for a uniform call s
     ) where {NF}
     L_sg = constants.thermodynamics.latent_heat_sublimation
     ρ_w = constants.material.density_water
-    E_subl = compute_snow_sublimation_flux(i, j, grid, fields, snow, atmos, constants, skinT)
+    E_subl = compute_sublimation_flux(i, j, grid, fields, constants, atmos)
     Hₗ = ρ_w * L_sg * E_subl
     return Hₗ
 end

@@ -195,7 +195,8 @@ end
         @test LE_sf ≈ L_lv * ρₐ * Q_h
         @test state.snow_free.latent_heat_flux[1, 1] ≈ LE_sf
         # snow tile: sublimation latent flux at its own skin temperature, unweighted
-        E_subl = Terrarium.compute_snow_sublimation_flux(1, 1, grid, fields_sn, snow, atmos, constants, skinT)
+        E_subl = Terrarium.compute_sublimation_flux(1, 1, grid, fields_sn, constants, atmos)
+        @test state.snow.sublimation[1, 1] ≈ E_subl
         @test LE_sn ≈ ρ_w * L_sg * E_subl
         @test state.snow.latent_heat_flux[1, 1] ≈ LE_sn
         # the grid-cell latent heat flux is the area-weighted mean of the tiles

@@ -5,10 +5,11 @@ Launch [`compute_snow_interface_fluxes!`](@ref) to diagnose the snow↔surface/s
 snow state and the surface energy balance outputs: the blended soil-top heat flux (`soil_heat_flux`) and the
 grid-cell-mean snow-base flux (`snow_basal_heat_flux`), which drives the snowpack's own energy tendency
 together with the snow-top flux `snow_surface_heat_flux`. With the tiled [`SurfaceEnergyBalance`](@ref),
-the snow-top flux and the snow surface sublimation rate (`sublimation`) are computed from the snow-covered
-tile by [`solve_surface_energy_balance!`](@ref); with a [`PrescribedSurfaceEnergyBalance`](@ref), they are
-computed here (see [`compute_snow_top_fluxes!`](@ref)). Must run after the surface energy balance (which
-sets `ground_heat_flux` and the skin temperature). No-op when there is no snowpack (`snow === nothing`).
+the snow-top flux is computed from the snow-covered tile by [`solve_surface_energy_balance!`](@ref); with a
+[`PrescribedSurfaceEnergyBalance`](@ref), it is computed here (see [`compute_snow_top_fluxes!`](@ref)). The
+snow surface `sublimation` is computed by the evapotranspiration on the snow-covered tile in both cases.
+Must run after the surface energy balance (which sets `ground_heat_flux` and the skin temperature). No-op
+when there is no snowpack (`snow === nothing`).
 """
 compute_snow_interface_fluxes!(state, grid, ::Nothing, args...) = nothing
 function compute_snow_interface_fluxes!(
@@ -16,18 +17,15 @@ function compute_snow_interface_fluxes!(
         snow::SingleLayerSnow,
         seb::AbstractSurfaceEnergyBalance,
         soil::AbstractSoil,
-        constants::PhysicalConstants,
-        atmos::AbstractAtmosphere
+        constants::PhysicalConstants
     )
-    # atmosphere fields (air temperature/pressure/humidity, windspeed) are needed for the sublimation flux
     out = (
-        sublimation = state.sublimation,
         soil_heat_flux = state.soil_heat_flux,
         snow_basal_heat_flux = state.snow_basal_heat_flux,
         snow_surface_heat_flux = state.snow_surface_heat_flux,
     )
-    fields = get_fields(state, snow, seb, soil, atmos)
-    launch!(grid, XY, compute_snow_interface_fluxes_kernel!, out, fields, snow, seb, soil, constants, atmos)
+    fields = get_fields(state, snow, seb, soil)
+    launch!(grid, XY, compute_snow_interface_fluxes_kernel!, out, fields, snow, seb, soil, constants)
     return nothing
 end
 
@@ -98,9 +96,9 @@ end
 Diagnose the snow↔surface/soil coupling fluxes at grid cell `i, j`, run after the surface energy balance:
 the blended soil-top heat flux `f·Q_base + (1 − f)·G` (with `G` the bare-ground `ground_heat_flux`; used
 only as the soil's top boundary condition) and the grid-cell-mean snow-base flux `f·Q_base` (see
-[`compute_snow_basal_heat_flux`](@ref)). The snow-top fluxes (`snow_surface_heat_flux` and `sublimation`)
-are stored by [`compute_snow_top_fluxes!`](@ref), which is a no-op for the tiled surface energy balance that
-computes them from the snow-covered tile. All snowpack fluxes are grid-cell means scaled by the snow cover
+[`compute_snow_basal_heat_flux`](@ref)). The snow-top heat flux `snow_surface_heat_flux` is stored by
+[`compute_snow_top_fluxes!`](@ref), which is a no-op for the tiled surface energy balance that computes it
+from the snow-covered tile. All snowpack fluxes are grid-cell means scaled by the snow cover
 fraction `f` since the snow state is a grid-cell mean. The column (soil + snow) then loses
 `(1 − f)·G + snow_surface_heat_flux`, the flux delivered to the skin.
 """
@@ -109,16 +107,15 @@ fraction `f` since the snow state is a grid-cell mean. The column (soil + snow) 
         snow::SingleLayerSnow,
         seb::AbstractSurfaceEnergyBalance,
         soil::AbstractSoil,
-        constants::PhysicalConstants,
-        atmos::AbstractAtmosphere
+        constants::PhysicalConstants
     )
     f = snow_cover_fraction(i, j, grid, fields, snow)
     G = fields.ground_heat_flux[i, j, end]
     Q_base = compute_snow_basal_heat_flux(i, j, grid, fields, snow, soil, constants)
     out.soil_heat_flux[i, j, end] = f * Q_base + (one(f) - f) * G
     out.snow_basal_heat_flux[i, j, end] = f * Q_base
-    # Snow-top heat flux and sublimation (no-op with the tiled surface energy balance, which stores them)
-    compute_snow_top_fluxes!(out, i, j, grid, fields, f, snow, seb, constants, atmos)
+    # Snow-top heat flux (no-op with the tiled surface energy balance, which stores it)
+    compute_snow_top_fluxes!(out, i, j, grid, fields, f, snow, seb, constants)
     return nothing
 end
 

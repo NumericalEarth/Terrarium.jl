@@ -126,7 +126,7 @@ compute_aggregated_ground_heat_flux!
 compute_snow_tile_fluxes!
 compute_radiative_skin_temperature!
 compute_snow_top_fluxes!
-compute_snow_tile_sublimation!
+compute_tile_sublimation!
 ```
 
 The evapotranspiration of the snow-free tile is aggregated into the grid-cell fields by the same aggregation, or, for the untiled prescribed surface energy balance, by a separate launch:

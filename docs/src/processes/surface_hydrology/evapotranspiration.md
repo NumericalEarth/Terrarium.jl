@@ -278,7 +278,14 @@ compute_auxiliary!(state, grid, ::PALADYNCanopyEvapotranspiration, ::AbstractCan
 
 With a snow component, each grid cell is split into a snow-free and a snow-covered surface tile (see [Surface energy balance](@ref surface_energy_balance_docs)).
 Evapotranspiration belongs to the snow-free tile: its conductances and fluxes are computed in the `snow_free` namespace, per unit snow-free area and at the snow-free skin temperature $T_s^{sf}$, without any snow-cover scaling.
-The snow-covered tile sublimates instead, at the rate $E_{\text{subl}}$ per unit snow-covered area stored in `snow => sublimation`.
+The snow-covered tile sublimates instead, as a saturated surface at the snow-covered skin temperature $T_s^{sn}$,
+
+```math
+E_{\text{subl}} = \frac{\rho_a}{\rho_w} \frac{\Delta q(T_s^{sn})}{r_a},
+```
+
+at the rate $E_{\text{subl}}$ per unit snow-covered area stored in `snow => sublimation`, where $\Delta q$ is taken over ice for a sub-freezing surface.
+The sublimation does not depend on the evapotranspiration scheme, and the tiled surface energy balance recomputes it at the solved skin temperature of the snow-covered tile.
 The root fields keep their names and hold the grid-cell values read by the soil, canopy, and snow processes, formed by the surface tile aggregation: the evapotranspiration fluxes as $(1 - f_{\text{snow}})\, E^{sf}$, the conductances as those of the snow-free tile, and the root `sublimation` as $f_{\text{snow}}\, E_{\text{subl}}$.
 
 ```@docs; canonical = false
@@ -287,8 +294,9 @@ variables(evtr::AbstractEvapotranspiration, ::AbstractSnow)
 variables(hydrology::SurfaceHydrology, snow::Optional{AbstractSnow})
 compute_auxiliary!(state, grid, hydrology::SurfaceHydrology, constants::PhysicalConstants, atmos::AbstractAtmosphere, soil::Optional{AbstractSoil}, vegetation::Optional{AbstractVegetation}, snow::Optional{AbstractSnow}, args...)
 compute_evapotranspiration!
-compute_auxiliary!(state, grid, tile::AbstractSurfaceTile, evaporation::BareGroundEvaporation, ::NoCanopyInterception, constants::PhysicalConstants, atmos::AbstractAtmosphere, soil::Optional{AbstractSoil}, snow::Optional{AbstractSnow})
-compute_auxiliary!(state, grid, tile::AbstractSurfaceTile, evapotranspiration::PALADYNCanopyEvapotranspiration, interception::AbstractCanopyInterception, constants::PhysicalConstants, atmos::AbstractAtmosphere, soil::AbstractSoil, vegetation::AbstractVegetation, args...)
+compute_auxiliary!(state, grid, tile::SnowFree, evaporation::BareGroundEvaporation, ::NoCanopyInterception, constants::PhysicalConstants, atmos::AbstractAtmosphere, soil::Optional{AbstractSoil}, snow::Optional{AbstractSnow})
+compute_auxiliary!(state, grid, tile::SnowFree, evapotranspiration::PALADYNCanopyEvapotranspiration, interception::AbstractCanopyInterception, constants::PhysicalConstants, atmos::AbstractAtmosphere, soil::AbstractSoil, vegetation::AbstractVegetation, args...)
+compute_auxiliary!(state, grid, tile::SnowCovered, evtr::AbstractEvapotranspiration, interception::AbstractCanopyInterception, constants::PhysicalConstants, atmos::AbstractAtmosphere, soil::Optional{AbstractSoil}, vegetation::Optional{AbstractVegetation}, snow::AbstractSnow)
 compute_aggregated_evapotranspiration!
 total_evapotranspiration_flux
 ```
@@ -321,4 +329,9 @@ compute_evapotranspiration_conductances!
 
 ```@docs; canonical = false
 compute_evapotranspiration_fluxes!
+```
+
+```@docs; canonical = false
+compute_sublimation_flux
+compute_sublimation!
 ```

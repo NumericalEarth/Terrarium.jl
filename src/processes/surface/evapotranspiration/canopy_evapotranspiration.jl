@@ -142,13 +142,14 @@ end
 """
     $TYPEDSIGNATURES
 
-Compute the canopy evapotranspiration on the surface `tile`: the conductances and fluxes are stored in the
-namespace of the tile (see [`auxiliary_fields`](@ref)), per unit area of the tile, and evaluated at the
-skin temperature of the tile (see [`get_fields`](@ref)).
+Compute the canopy evapotranspiration on the snow-free surface `tile`: the conductances and fluxes are
+stored in the namespace of the tile (see [`auxiliary_fields`](@ref)), per unit snow-free area, and evaluated
+at the skin temperature of the tile (see [`get_fields`](@ref)). The snow-covered tile sublimates instead (see
+[`compute_sublimation!`](@ref)).
 """
 function compute_auxiliary!(
         state, grid,
-        tile::AbstractSurfaceTile,
+        tile::SnowFree,
         evapotranspiration::PALADYNCanopyEvapotranspiration,
         interception::AbstractCanopyInterception,
         constants::PhysicalConstants,

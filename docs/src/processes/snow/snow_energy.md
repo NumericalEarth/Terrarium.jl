@@ -55,8 +55,9 @@ compute_snow_energy_tendency
 
 ## Boundary and coupling heat fluxes
 
-The snow→soil basal conductive flux and the blended soil-top flux, together with the snow surface
-sublimation rate, are diagnosed after the surface energy balance solve.
+The snow→soil basal conductive flux and the blended soil-top flux are diagnosed after the surface energy
+balance solve. The snow surface sublimation rate is computed by the evapotranspiration on the snow-covered
+surface tile (see [Evapotranspiration](@ref "Evapotranspiration")).
 
 The snow state is a grid-cell mean, so the fluxes entering its energy tendency must be grid-cell means too.
 With snow cover fraction ``f``, per-snow-area basal conduction ``Q_\text{base}``, per-snow-area top
@@ -73,8 +74,6 @@ snow-free part of the grid cell.
 
 ```@docs; canonical = false
 compute_snow_basal_heat_flux
-
-compute_snow_sublimation_flux
 
 compute_snow_interface_fluxes!
 ```
