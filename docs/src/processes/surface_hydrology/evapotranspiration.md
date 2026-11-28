@@ -294,9 +294,9 @@ variables(evtr::AbstractEvapotranspiration, ::AbstractSnow)
 variables(hydrology::SurfaceHydrology, snow::Optional{AbstractSnow})
 compute_auxiliary!(state, grid, hydrology::SurfaceHydrology, constants::PhysicalConstants, atmos::AbstractAtmosphere, soil::Optional{AbstractSoil}, vegetation::Optional{AbstractVegetation}, snow::Optional{AbstractSnow}, args...)
 compute_evapotranspiration!
-compute_auxiliary!(state, grid, tile::SnowFree, evaporation::BareGroundEvaporation, ::NoCanopyInterception, constants::PhysicalConstants, atmos::AbstractAtmosphere, soil::Optional{AbstractSoil}, snow::Optional{AbstractSnow})
-compute_auxiliary!(state, grid, tile::SnowFree, evapotranspiration::PALADYNCanopyEvapotranspiration, interception::AbstractCanopyInterception, constants::PhysicalConstants, atmos::AbstractAtmosphere, soil::AbstractSoil, vegetation::AbstractVegetation, args...)
-compute_auxiliary!(state, grid, tile::SnowCovered, evtr::AbstractEvapotranspiration, interception::AbstractCanopyInterception, constants::PhysicalConstants, atmos::AbstractAtmosphere, soil::Optional{AbstractSoil}, vegetation::Optional{AbstractVegetation}, snow::AbstractSnow)
+compute_auxiliary!(state, grid, tile::SnowFree, evaporation::BareGroundEvaporation, ::NoCanopyInterception, constants::PhysicalConstants, atmos::AbstractAtmosphere, soil::Optional{AbstractSoil})
+compute_auxiliary!(state, grid, tile::SnowFree, evapotranspiration::PALADYNCanopyEvapotranspiration, interception::AbstractCanopyInterception, constants::PhysicalConstants, atmos::AbstractAtmosphere, soil::AbstractSoil, vegetation::AbstractVegetation)
+compute_auxiliary!(state, grid, tile::SnowCovered, evtr::AbstractEvapotranspiration, interception::AbstractCanopyInterception, constants::PhysicalConstants, atmos::AbstractAtmosphere, args...)
 compute_aggregated_evapotranspiration!
 total_evapotranspiration_flux
 ```

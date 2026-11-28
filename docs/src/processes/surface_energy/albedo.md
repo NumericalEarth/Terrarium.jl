@@ -77,7 +77,7 @@ DiagnosticAlbedo
 With snow, the albedo and emissivity of the snow-free tile ($\alpha^{sf}$, the ground and vegetation blend) and of the snow-covered tile ($\alpha^{sn} = \alpha_{\text{snow}}$) are also stored in the `snow_free` and `snow` tile namespaces, from which the surface energy balance of each tile reads them; the grid-cell `albedo` and `emissivity` keep the blended values above:
 
 ```@docs; canonical = false
-compute_auxiliary!(state, grid, albedo::DiagnosticAlbedo, tile::AbstractSurfaceTile, vegetation::Optional{AbstractVegetation}, snow::AbstractSnow, soil::Optional{AbstractSoil}, args...)
+compute_auxiliary!(state, grid, albedo::DiagnosticAlbedo, tile::AbstractSnowTile, vegetation::Optional{AbstractVegetation}, snow::AbstractSnow, soil::Optional{AbstractSoil}, args...)
 ```
 
 ## Methods

@@ -99,7 +99,7 @@ function compute_evapotranspiration!(state, grid, hydrology::SurfaceHydrology, c
     return nothing
 end
 function compute_evapotranspiration!(state, grid, hydrology::SurfaceHydrology, constants, atmos, soil, vegetation, snow::AbstractSnow)
-    compute_auxiliary!(state, grid, SnowFree(), hydrology.evapotranspiration, hydrology.canopy_interception, constants, atmos, soil, vegetation, snow)
-    compute_auxiliary!(state, grid, SnowCovered(), hydrology.evapotranspiration, hydrology.canopy_interception, constants, atmos, soil, vegetation, snow)
+    compute_auxiliary!(state, grid, SnowFree(), hydrology.evapotranspiration, hydrology.canopy_interception, constants, atmos, soil, vegetation)
+    compute_auxiliary!(state, grid, SnowCovered(), hydrology.evapotranspiration, hydrology.canopy_interception, constants, atmos, soil, vegetation)
     return nothing
 end

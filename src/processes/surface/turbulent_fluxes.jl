@@ -275,7 +275,7 @@ flux on the snow-free tile and the sublimation flux on the snow-covered tile (se
 """
 @propagate_inbounds function compute_turbulent_fluxes!(
         out, i, j, grid, fields,
-        tile::AbstractSurfaceTile,
+        tile::AbstractSnowTile,
         tur::DiagnosedTurbulentFluxes,
         skinT::AbstractSkinTemperature,
         constants::PhysicalConstants,
@@ -294,4 +294,4 @@ end
 Prescribed turbulent fluxes are input fields supplied by an external coupler (already present in
 `fields`) and shared by both surface tiles, so there is nothing to compute or store.
 """
-@propagate_inbounds compute_turbulent_fluxes!(out, i, j, grid, fields, ::AbstractSurfaceTile, ::PrescribedTurbulentFluxes, args...) = nothing
+@propagate_inbounds compute_turbulent_fluxes!(out, i, j, grid, fields, ::AbstractSnowTile, ::PrescribedTurbulentFluxes, args...) = nothing

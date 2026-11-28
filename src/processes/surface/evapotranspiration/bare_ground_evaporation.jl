@@ -88,8 +88,7 @@ function compute_auxiliary!(
         ::NoCanopyInterception,
         constants::PhysicalConstants,
         atmos::AbstractAtmosphere,
-        soil::Optional{AbstractSoil} = nothing,
-        snow::Optional{AbstractSnow} = nothing,
+        soil::Optional{AbstractSoil} = nothing
     )
     out = auxiliary_fields(state, tile, evaporation)
     fields = get_fields(state, tile, evaporation, atmos, soil; except = out)

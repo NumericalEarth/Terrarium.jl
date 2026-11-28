@@ -224,7 +224,7 @@ the auxiliary output field `out` of the tile.
 """
 @propagate_inbounds function compute_ground_heat_flux!(
         out, i, j, grid, fields,
-        tile::AbstractSurfaceTile,
+        tile::AbstractSnowTile,
         ghf::DiagnosedGroundHeatFlux,
         skinT::AbstractSkinTemperature,
         seb::AbstractSurfaceEnergyBalance,
@@ -241,7 +241,7 @@ end
 The prescribed ground heat flux is an input field shared by both surface tiles, so the tile kernels leave
 it untouched.
 """
-@propagate_inbounds compute_ground_heat_flux!(out, i, j, grid, fields, ::AbstractSurfaceTile, ::PrescribedGroundHeatFlux, args...) = nothing
+@propagate_inbounds compute_ground_heat_flux!(out, i, j, grid, fields, ::AbstractSnowTile, ::PrescribedGroundHeatFlux, args...) = nothing
 
 """
     $TYPEDSIGNATURES

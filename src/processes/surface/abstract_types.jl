@@ -171,13 +171,14 @@ abstract type AbstractSurfaceHydrology{NF} <: AbstractCoupledProcesses{NF} end
 # Surface tile markers
 
 """
-Base type for surface tile markers. With a snow component, each grid cell is split into a snow-free and
-a snow-covered surface tile. A tile marker passed right after `fields` selects the per-tile method of a
+Base type for the snow tile markers. With a snow component, each grid cell is split into a snow-free and
+a snow-covered surface tile; this is currently the only level of surface tiling, so the markers split by
+snow cover alone. A tile marker passed right after `fields` selects the per-tile method of a
 surface kernel function (e.g. [`compute_skin_temperature`](@ref), [`compute_latent_heat_flux`](@ref), or
 [`compute_albedo`](@ref)), whereas the method without a tile marker computes the grid-cell value. The
 marker also names the variable namespace that holds the tile's state, returned by `nameof(tile)`.
 """
-abstract type AbstractSurfaceTile end
+abstract type AbstractSnowTile end
 
 """
     $TYPEDEF
@@ -185,7 +186,7 @@ abstract type AbstractSurfaceTile end
 Marker for the snow-free surface tile, i.e. the snow-free fraction `1 − f_snow` of a grid cell, or the
 whole grid cell without snow. Its variables live in the namespace `snow_free`.
 """
-struct SnowFree <: AbstractSurfaceTile end
+struct SnowFree <: AbstractSnowTile end
 
 """
     $TYPEDEF
@@ -193,7 +194,7 @@ struct SnowFree <: AbstractSurfaceTile end
 Marker for the snow-covered surface tile, i.e. the snow-covered fraction `f_snow` of a grid cell. Its
 variables live in the namespace `snow`.
 """
-struct SnowCovered <: AbstractSurfaceTile end
+struct SnowCovered <: AbstractSnowTile end
 
 """
     $TYPEDSIGNATURES

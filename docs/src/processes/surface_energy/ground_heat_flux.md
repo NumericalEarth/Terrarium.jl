@@ -89,5 +89,5 @@ With snow, the conductive heat flux below the skin is computed per surface tile:
 compute_ground_heat_flux(i, j, grid, fields, ::SnowFree, ghf::DiagnosedGroundHeatFlux, skinT::AbstractSkinTemperature, seb::AbstractSurfaceEnergyBalance, constants::PhysicalConstants, snow::Optional{AbstractSnow})
 compute_ground_heat_flux(i, j, grid, fields, ::SnowCovered, ::DiagnosedGroundHeatFlux, skinT::ImplicitSkinTemperature, ::AbstractSurfaceEnergyBalance, constants::PhysicalConstants, snow::AbstractSnow)
 compute_ground_heat_flux(i, j, grid, fields, ::SnowCovered, ghf::DiagnosedGroundHeatFlux, skinT::PrescribedSkinTemperature, seb::AbstractSurfaceEnergyBalance, constants::PhysicalConstants, snow::AbstractSnow)
-compute_ground_heat_flux!(out, i, j, grid, fields, tile::AbstractSurfaceTile, ghf::DiagnosedGroundHeatFlux, skinT::AbstractSkinTemperature, seb::AbstractSurfaceEnergyBalance, constants::PhysicalConstants, snow::Optional{AbstractSnow})
+compute_ground_heat_flux!(out, i, j, grid, fields, tile::AbstractSnowTile, ghf::DiagnosedGroundHeatFlux, skinT::AbstractSkinTemperature, seb::AbstractSurfaceEnergyBalance, constants::PhysicalConstants, snow::Optional{AbstractSnow})
 ```

@@ -119,7 +119,7 @@ marker.
 function compute_auxiliary!(
         state, grid,
         albedo::DiagnosticAlbedo,
-        tile::AbstractSurfaceTile,
+        tile::AbstractSnowTile,
         vegetation::Optional{AbstractVegetation},
         snow::AbstractSnow,
         soil::Optional{AbstractSoil} = nothing,
@@ -282,7 +282,7 @@ tile.
 """
 @propagate_inbounds function compute_albedo!(
         out, i, j, grid, fields,
-        tile::AbstractSurfaceTile,
+        tile::AbstractSnowTile,
         albedo::DiagnosticAlbedo,
         vegetation::Optional{AbstractVegetation},
         snow::AbstractSnow,
@@ -303,7 +303,7 @@ end
 end
 
 # Separate kernel for the tile launch: `@kernel` does not support multiple methods of one kernel
-@kernel inbounds = true function compute_tile_albedo_kernel!(out, grid, fields, tile::AbstractSurfaceTile, albedo::DiagnosticAlbedo, args::Vararg{Any, N}) where {N}
+@kernel inbounds = true function compute_tile_albedo_kernel!(out, grid, fields, tile::AbstractSnowTile, albedo::DiagnosticAlbedo, args::Vararg{Any, N}) where {N}
     i, j = @index(Global, NTuple)
     compute_albedo!(out, i, j, grid, fields, tile, albedo, args...)
 end

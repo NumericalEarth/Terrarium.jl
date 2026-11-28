@@ -162,7 +162,7 @@ named in `except`), merged with the prognostic and auxiliary fields of the tile 
 shadow root fields of the same name (e.g. `albedo` or `skin_temperature`), so that kernel functions see the
 tile values of the tile variables and the shared root values of everything else.
 """
-@inline function get_fields(state, tile::AbstractSurfaceTile, components...; except = (;))
+@inline function get_fields(state, tile::AbstractSnowTile, components...; except = (;))
     root_fields = get_fields(state, components...; except)
     tile_state = getproperty(state, nameof(tile))
     own_fields = merge(getfield(tile_state, :prognostic), getfield(tile_state, :auxiliary))
@@ -176,7 +176,7 @@ Retrieves all `Field`s corresponding to auxiliary variables defined on the given
 namespace `nameof(tile)` of the surface `tile` in `state`, e.g. as the output fields of a
 kernel evaluated on that tile.
 """
-@inline auxiliary_fields(state, tile::AbstractSurfaceTile, components...) =
+@inline auxiliary_fields(state, tile::AbstractSnowTile, components...) =
     auxiliary_fields(getproperty(state, nameof(tile)), components...)
 
 """ $TYPEDSIGNATURES """
@@ -410,7 +410,7 @@ from the snowpack on the snow-covered tile).
 """
 @propagate_inbounds function compute_surface_energy_fluxes!(
         out, i, j, grid, fields,
-        tile::AbstractSurfaceTile,
+        tile::AbstractSnowTile,
         seb::SurfaceEnergyBalance,
         constants::PhysicalConstants,
         atmos::AbstractAtmosphere,

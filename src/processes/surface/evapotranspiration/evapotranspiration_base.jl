@@ -54,11 +54,9 @@ function compute_auxiliary!(
         constants::PhysicalConstants,
         atmos::AbstractAtmosphere,
         soil::Optional{AbstractSoil},
-        vegetation::Nothing,
-        snow::Optional{AbstractSnow},
-        args...
+        vegetation::Nothing
     )
-    return compute_auxiliary!(state, grid, tile, evaporation, interception, constants, atmos, soil, snow)
+    return compute_auxiliary!(state, grid, tile, evaporation, interception, constants, atmos, soil)
 end
 
 """
@@ -67,8 +65,8 @@ end
 Compute the sublimation of the snow-covered surface tile: the `sublimation` rate per unit snow-covered area
 is stored in the `snow` namespace (see [`compute_sublimation!`](@ref)), evaluated at the skin temperature of
 the snow-covered tile (see [`get_fields`](@ref)). The snow surface is saturated, so the sublimation does not
-depend on the evapotranspiration scheme `evtr` or on the soil and vegetation; the tiled surface energy
-balance recomputes it at the solved skin temperature of the tile.
+depend on the evapotranspiration scheme `evtr` nor on the soil or vegetation (`args`); the tiled surface
+energy balance recomputes it at the solved skin temperature of the tile.
 """
 function compute_auxiliary!(
         state, grid,
@@ -77,9 +75,7 @@ function compute_auxiliary!(
         interception::AbstractCanopyInterception,
         constants::PhysicalConstants,
         atmos::AbstractAtmosphere,
-        soil::Optional{AbstractSoil},
-        vegetation::Optional{AbstractVegetation},
-        snow::AbstractSnow
+        args...
     )
     out = (; sublimation = getproperty(state, nameof(tile)).sublimation)
     fields = get_fields(state, tile, evtr, atmos; except = out)

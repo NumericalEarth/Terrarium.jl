@@ -97,7 +97,7 @@ variables(seb::PrescribedSurfaceEnergyBalance, ::AbstractSnow)
 The tiles are identified by marker types, which select the per-tile methods of the surface kernel functions and name the tile namespaces:
 
 ```@docs; canonical = false
-AbstractSurfaceTile
+AbstractSnowTile
 SnowFree
 SnowCovered
 Base.nameof(::SnowFree)
@@ -107,8 +107,8 @@ Base.nameof(::SnowCovered)
 The fields for evaluating kernel functions on a tile are retrieved with the tile methods of `get_fields` and `auxiliary_fields`:
 
 ```@docs; canonical = false
-get_fields(state, tile::AbstractSurfaceTile, components...)
-auxiliary_fields(state, tile::AbstractSurfaceTile, components...)
+get_fields(state, tile::AbstractSnowTile, components...)
+auxiliary_fields(state, tile::AbstractSnowTile, components...)
 ```
 
 The fused kernel evaluates each flux group through a per-process *mutating* variant, so a diagnosed process computes and stores its fluxes while a prescribed one (whose fluxes are supplied as input fields) is a no-op: [`compute_radiative_fluxes!`](@ref), [`compute_turbulent_fluxes!`](@ref), and [`compute_ground_heat_flux!`](@ref). The ground heat flux is always evaluated last, since it depends on the other three flux terms.
@@ -116,7 +116,7 @@ The fused kernel evaluates each flux group through a per-process *mutating* vari
 With snow, the fused kernels evaluate the fluxes of each tile, and the aggregation forms the grid-cell fields from the tile fields:
 
 ```@docs; canonical = false
-compute_surface_energy_fluxes!(out, i, j, grid, fields, tile::AbstractSurfaceTile, seb::SurfaceEnergyBalance, constants::PhysicalConstants, atmos::AbstractAtmosphere, hydrology::Optional{AbstractSurfaceHydrology}, snow::Optional{AbstractSnow})
+compute_surface_energy_fluxes!(out, i, j, grid, fields, tile::AbstractSnowTile, seb::SurfaceEnergyBalance, constants::PhysicalConstants, atmos::AbstractAtmosphere, hydrology::Optional{AbstractSurfaceHydrology}, snow::Optional{AbstractSnow})
 compute_surface_energy_fluxes!(out, i, j, grid, fields, seb::SurfaceEnergyBalance, constants::PhysicalConstants, atmos::AbstractAtmosphere, hydrology::Optional{AbstractSurfaceHydrology})
 compute_surface_tile_aggregation!
 tile_weighted_mean

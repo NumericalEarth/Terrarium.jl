@@ -155,8 +155,7 @@ function compute_auxiliary!(
         constants::PhysicalConstants,
         atmos::AbstractAtmosphere,
         soil::AbstractSoil,
-        vegetation::AbstractVegetation,
-        args...
+        vegetation::AbstractVegetation
     )
     out = auxiliary_fields(state, tile, evapotranspiration)
     fields = get_fields(state, tile, evapotranspiration, interception, atmos, soil, vegetation; except = out)

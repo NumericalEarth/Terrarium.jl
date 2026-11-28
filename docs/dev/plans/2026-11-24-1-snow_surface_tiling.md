@@ -310,5 +310,7 @@ Verification beyond the tests:
   The surface hydrology launches the evapotranspiration `compute_auxiliary!` on both tiles: the snow-free tile computes the evapotranspiration and the snow-covered tile stores `snow => sublimation` (`compute_sublimation!`), independently of the evapotranspiration scheme.
   The snow-covered tile solve recomputes `snow => sublimation` at the solved skin temperature, as the snow-free tile solve recomputes the evapotranspiration fluxes, and the aggregation forms the root `sublimation = f·E_subl` from the stored tile value alongside the evapotranspiration means, also for the `PrescribedSurfaceEnergyBalance`.
   `compute_snow_interface_fluxes!` no longer writes the sublimation nor needs the atmosphere, so the root `sublimation` requires a surface hydrology, as the evapotranspiration fluxes do.
+  The tile evapotranspiration launches do not take the snow component (the tile marker already implies it): each scheme has a `SnowFree` method with only the soil optional, and one scheme-independent `SnowCovered` method computes the sublimation.
+  The marker base type is named `AbstractSnowTile` rather than `AbstractSurfaceTile`, since the markers split by snow cover only; a land-cover level of tiling (bare versus vegetated, each snow-free or snow-covered) would need nested namespaces, a tree-shaped aggregation, and a decision on a shared versus per-tile snowpack, and is left to future work.
 
   > Refactor sublimation out of the snow code and into ET on the snow-covered path. Commit this separately.
