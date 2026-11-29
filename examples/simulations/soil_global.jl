@@ -169,7 +169,8 @@ timestep!(integrator)
 using Oceananigans: JLD2Writer, TimeInterval, prettytime
 using JLD2
 
-output_dir = mkpath("outputs") #hide
+# The output file is large (~100 MB at the default resolution), so we write it to a temporary directory.
+output_dir = mkpath(tempname())
 output_file = joinpath(output_dir, "soil_global.jld2")
 
 simulation = Simulation(integrator; Δt = 300.0, stop_time = 10 * 24 * 3600.0)
@@ -207,7 +208,6 @@ DisplayAs.PNG(fig) #hide
 lond = RingGrids.get_lond(ΔT₁)
 latd = RingGrids.get_latd(ΔT₁)
 
-plots_dir = mkpath("plots") #hide
 let n_t = Observable(1)
     data = @lift Matrix(soil_temperature_change($n_t)[:, k])
     plot_title = @lift "Change in 25 cm soil temperature at t = " * prettytime(Ts.times[$n_t])
@@ -215,7 +215,7 @@ let n_t = Observable(1)
     ax = Axis(fig[1, 1], title = plot_title, xlabel = "Longitude", ylabel = "Latitude")
     hm = heatmap!(ax, lond, latd, data, colorrange = (-5, 5), colormap = :bwr)
     Colorbar(fig[1, 2], hm, label = "ΔT (°C)")
-    Makie.record(fig, joinpath(plots_dir, "soil_temperature_change.mp4"), 1:length(Ts.times), framerate = 8) do i
+    Makie.record(fig, joinpath(@__DIR__, "soil_temperature_change.mp4"), 1:length(Ts.times), framerate = 8) do i
         n_t[] = i
     end
 end
