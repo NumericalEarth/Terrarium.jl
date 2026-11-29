@@ -12,6 +12,7 @@
 
 using Terrarium
 
+using ArgParse
 using CUDA
 using Rasters, NCDatasets
 
@@ -28,24 +29,39 @@ using NumericalEarth.SoilGrids: SoilGrids2, Clenshaw10km
 
 @info "Current working directory: $(pwd())" #hide
 
+# The horizontal resolution of the model grid can be set from the command line via the number of
+# latitude rings per hemisphere of the full Gaussian grid, e.g. `--nlat-half 48`. The command-line
+# options are only parsed when the script is run directly; otherwise (e.g. when it is `include`d) the
+# defaults are used.
+settings = ArgParseSettings()
+@add_arg_table! settings begin
+    "--nlat-half"
+    help = "number of latitude rings per hemisphere of the full Gaussian model grid (72 ≈ 1°)"
+    arg_type = Int
+    default = 72
+end
+run_as_script = abspath(PROGRAM_FILE) == @__FILE__
+cli_args = run_as_script ? ARGS : String[]
+nlat_half = parse_args(cli_args, settings)["nlat-half"]
+
 # First we check if GPU is available and choose the architecture correspondingly.
 arch = CUDA.functional() ? GPU() : CPU()
 @info "Setting up simulation on $arch" #hide
 
-# Next, we load a land-sea mask at ~1° resolution. The mask is a full Gaussian grid, as defined by the
+# Next, we load a land-sea mask at the chosen resolution (~1° by default). The mask is a full Gaussian grid, as defined by the
 # [FullGaussianGrid](@extref RingGrids.FullGaussianGrid) from RingGrids.jl. Irrespective of the architecture
 # used for simulation, the land-sea mask is kept on the CPU for easy scalar indexing, which is by default not
 # allowed for GPU arrays (see [here](https://cuda.juliagpu.org/stable/usage/workflow/#UsageWorkflowScalar)).
 NF = Float32
 land_sea_frac_native = RingGrids.Field(arch, ERA5LandInvariants(), "lsm"; NF)
-ring_grid = on_architecture(arch, RingGrids.FullGaussianGrid(72))
-land_sea_frac_N72 = RingGrids.interpolate(ring_grid, land_sea_frac_native)
-fig = heatmap(land_sea_frac_N72)
+ring_grid = on_architecture(arch, RingGrids.FullGaussianGrid(nlat_half))
+land_sea_frac = RingGrids.interpolate(ring_grid, land_sea_frac_native)
+fig = heatmap(land_sea_frac)
 DisplayAs.PNG(fig) #hide
 
 # Then we set up a masked [`ColumnRingGrid`](@ref) with 30 exponentially spaced soil layers,
 # selecting only grid points with >50% land cover:
-land_mask = land_sea_frac_N72 .> 0.5
+land_mask = land_sea_frac .> 0.5
 land_mask_cpu = on_architecture(CPU(), land_mask)
 grid = ColumnRingGrid(arch, NF, ExponentialSpacing(N = 30), land_mask.grid, land_mask)
 grid_lon, grid_lat = RingGrids.get_lonlats(grid.rings) # in radians, on CPU

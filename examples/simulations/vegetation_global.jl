@@ -5,6 +5,7 @@
 
 using Terrarium
 
+using ArgParse
 using CUDA
 using Dates
 using Rasters, NCDatasets
@@ -16,6 +17,20 @@ import RingGrids
 
 import DisplayAs #hide
 
+# The horizontal resolution of the model grid can be set from the command line via the number of
+# latitude rings per hemisphere of a full Gaussian grid, e.g. `--nlat-half 72` for ~1°. Without this
+# option, the model runs on the native ~10 km grid of ERA5-Land. The command-line options are only parsed
+# when the script is run directly; otherwise (e.g. when it is `include`d) the defaults are used.
+settings = ArgParseSettings()
+@add_arg_table! settings begin
+    "--nlat-half"
+    help = "number of latitude rings per hemisphere of a full Gaussian model grid; defaults to the native ERA5-Land grid"
+    arg_type = Int
+end
+run_as_script = abspath(PROGRAM_FILE) == @__FILE__
+cli_args = run_as_script ? ARGS : String[]
+nlat_half = parse_args(cli_args, settings)["nlat-half"]
+
 # Run on GPU if available, otherwise CPU.
 arch = CUDA.functional() ? GPU() : CPU()
 NF = Float32
@@ -23,10 +38,15 @@ NF = Float32
 
 # ## Grid and land mask
 # As in the [global soil example](@ref soil_global), we build a masked
-# [`ColumnRingGrid`](@ref) at the native ~10km resolution of ERA5-Land, keeping only grid points with
-# >50% land cover.
-land_sea_frac = RingGrids.Field(arch, ERA5LandInvariants(), "lsm"; NF)
-model_rings = land_sea_frac.grid
+# [`ColumnRingGrid`](@ref), by default at the native ~10km resolution of ERA5-Land, keeping only grid points
+# with >50% land cover. If a resolution was given on the command line, the land-sea mask is first interpolated
+# onto a full Gaussian grid with `nlat_half` rings per hemisphere.
+land_sea_frac_native = RingGrids.Field(arch, ERA5LandInvariants(), "lsm"; NF)
+land_sea_frac = if isnothing(nlat_half)
+    land_sea_frac_native
+else
+    RingGrids.interpolate(on_architecture(arch, RingGrids.FullGaussianGrid(nlat_half)), land_sea_frac_native)
+end
 land_mask = land_sea_frac .> 0.5
 grid = ColumnRingGrid(arch, NF, ExponentialSpacing(N = 10), land_mask.grid, land_mask)
 
