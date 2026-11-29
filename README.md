@@ -16,26 +16,6 @@
 
 Terrarium is being developed alongside [SpeedyWeather.jl](https://github.com/SpeedyWeather/SpeedyWeather.jl) and [Oceananigans.jl](https://github.com/CliMA/Oceananigans.jl) as the land component of a new, user-friendly, and fully GPU/AD-compatible Earth System Model in the Julia programming language.
 
-> [!WARNING]
-> 🚧🚧 Under Construction! 🚧🚧
->
-> Terrarium.jl is still in an early stage of development and is not production-ready. Expect things to change rapidly and break often. If, however, you share our vision for a new paradigm of Earth system modeling and would like to get involved in the project, please don’t hesitate to reach out by creating an issue on GitHub issues or sending us an email. We are always happy to welcome new collaborators!
-
-## Our goals
-We want a land surface (and subsurface) model that is
-- **Fast** enough to run global-scale simulations on a laptop at coarse (100 km) resolutions
-- **Flexible** enough to scale-up to high resolution simulations in HPC environments
-- **Fully GPU-compatible** with the ability to easily switch between running on CPU-based and GPU-based architectures
-- **Fully auto-differentiable** with Enzyme.jl to enable systematic parameter estimation and hybrid modeling with neural differential equations
-- **Modular** and **extensible** to allow for rapid prototyping of model components with varying levels of complexity
-- **Interactive** and **user-friendly** to make land surface modeling fun and accessible for a larger audience of researchers and practitioners, as well as students and educators
-- **Open-source** and **community-driven** to foster interdisciplinary collaboration and development
-
-It is important to emphasize, however, what Terrarium is not:
-- Terrarium is **not a comprehensive land model**. While we are always open to suggestions and contributions to add new processes, we do not aim to build a state-of-the-art terrestrial ecosystem model rivaling that of, e.g. the [CTSM](https://github.com/ESCOMP/CTSM). Terrarium will always favor simplicity, efficiency, and interoperability over process complexity.
-- Terrarium is **not “just another model”**. We do not intend for users to simply download our model products and cite our papers. We want users to directly interact with our model, ideally running their own simulations and writing their own code.
-- Terrarium is **not a monolithic model**. Modularity and extensibility are core to our vision. Terrarium provides a library of models, process implementations, and numerical tools which users can use to build their own simulations. We will provide guidance and a set of well-tested and stable model configurations, but we encourage users to experiment and push the limits of what those models can do.
-
 ## Installation
 
 You can install and use Terrarium as a Julia package by typing `]` in your REPL and running:
@@ -82,6 +62,21 @@ julia --project=examples examples/simulations/soil_global.jl
 ```
 
 You can also `activate` the example project environment from your REPL by first entering the package manager with `]` and then running the command `activate examples`. This will let you interactively execute the examples from the REPL or your preferred IDE.
+
+## Our goals
+We want a land surface (and subsurface) model that is
+- **Fast** enough to run global-scale simulations on a laptop at coarse (100 km) resolutions
+- **Flexible** enough to scale-up to high resolution simulations in HPC environments
+- **Fully GPU-compatible** with the ability to easily switch between running on CPU-based and GPU-based architectures
+- **Fully auto-differentiable** with Enzyme.jl to enable systematic parameter estimation and hybrid modeling with neural differential equations
+- **Modular** and **extensible** to allow for rapid prototyping of model components with varying levels of complexity
+- **Interactive** and **user-friendly** to make land surface modeling fun and accessible for a larger audience of researchers and practitioners, as well as students and educators
+- **Open-source** and **community-driven** to foster interdisciplinary collaboration and development
+
+It is important to emphasize, however, what Terrarium is not:
+- Terrarium is **not a comprehensive land model**. While we are always open to suggestions and contributions to add new processes, we do not aim to build a state-of-the-art terrestrial ecosystem model rivaling that of, e.g. the [CTSM](https://github.com/ESCOMP/CTSM). Terrarium will always favor simplicity, efficiency, and interoperability over process complexity.
+- Terrarium is **not “just another model”**. We do not intend for users to simply download our model products and cite our papers. We want users to directly interact with our model, ideally running their own simulations and writing their own code.
+- Terrarium is **not a monolithic model**. Modularity and extensibility are core to our vision. Terrarium provides a library of models, process implementations, and numerical tools which users can use to build their own simulations. We will provide guidance and a set of well-tested and stable model configurations, but we encourage users to experiment and push the limits of what those models can do.
 
 ## Why Oceananigans?
 It might initially seem strange that a land model would be built on top of a framework for ocean modeling. There are, however, some key advantages in doing so:
