@@ -28,7 +28,8 @@ import RingGrids
 # We build the same ~1° global land grid as the ERA5 example: all grid points with more than 50%
 # land become independent soil columns on an exponentially stretched vertical grid.
 
-## Load land-sea mask at ~1° resolution
+## Load land-sea mask and interpolate it to ~1° resolution (72 Gaussian rings)
+ring_grid = RingGrids.FullGaussianGrid(72)
 land_sea_frac_10km = RingGrids.Field(ERA5LandInvariants(), "lsm")
 land_sea_frac_N72 = RingGrids.interpolate(ring_grid, land_sea_frac_10km)
 land_mask = land_sea_frac_N72 .> 0.5 # select only grid points with > 50% land
@@ -69,7 +70,7 @@ model = SoilModel(
 boundary_conditions = PrescribedSurfaceTemperature(:Tair)
 initializers = (
     ## steady-ish state initial condition for temperature
-    temperature = (x, z) -> Tsurf_0[Int(round(x)) + 1] - 0.02f0 * z,
+    temperature = (x, z) -> Tsurf_0[round(Int, x)] - 0.02f0 * z,
     saturation_water_ice = 1.0f0,
 )
 inputs = InputSources(Tair_forcing)

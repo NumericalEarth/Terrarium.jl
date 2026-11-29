@@ -71,8 +71,9 @@ model = SoilModel(grid; soil, initializer)
 # device specified by `arch`, and ii) ensure that the compiler is able to infer the correct type of the
 # coordinate values in the boundary condition function `periodic_bc`, which returns a temperature value
 # based on the coordinate `x` of the `RectiLinearGrid` and the time `t` (s). The climatology struct
-# is captured by the closure as well; it is a plain `isbits` value, so this is safe on the GPU.
-function get_temperature_bc(lon::AbstractVector, latd::AbstractVector, amplitude = 10.0)
+# is passed in as an argument and captured by the closure; it is a plain `isbits` value, so this is
+# safe on the GPU (capturing the global `climatology` directly would not compile into a GPU kernel).
+function get_temperature_bc(lon::AbstractVector, latd::AbstractVector, climatology, amplitude = 10.0)
     ## make sure coordinate arrays are on the same device
     lon_device = on_architecture(arch, NF.(lon))
     lat_device = on_architecture(arch, NF.(latd))
@@ -94,7 +95,7 @@ end
 
 lon_masked = grid_lon[land_mask_cpu]
 latd_masked = grid_latd[land_mask_cpu] # mask out non-land points
-bc = PrescribedSurfaceTemperature(:T_ub, get_temperature_bc(lon_masked, latd_masked))
+bc = PrescribedSurfaceTemperature(:T_ub, get_temperature_bc(lon_masked, latd_masked, climatology))
 
 # We are finally ready to initialize our model with the above boundary conditions:
 integrator = initialize(model, boundary_conditions = bc)

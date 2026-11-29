@@ -24,7 +24,8 @@ grid = ColumnRingGrid(Terrarium.CPU(), Float32, ExponentialSpacing(; N = Nz, Δz
 soil_initializer = SoilInitializer(eltype(grid))
 
 # Soil model with a prescribed surface-temperature boundary condition driven
-# by SpeedyWeather's near-surface air temperature.
+# by SpeedyWeather's near-surface air temperature. The `air_temperature` input
+# declared here is overwritten by the coupling at every time step.
 soil = SoilEnergyWaterCarbon(eltype(grid); hydrology = SoilHydrology(eltype(grid), NoFlow()))
 soil_model = SoilModel(grid; soil, initializer = soil_initializer, timestepper = ForwardEuler(eltype(grid)))
 air_temperature_field = Field(grid, Terrarium.Surface(XY()))
@@ -32,18 +33,17 @@ Tair_input = InputSource(grid, air_temperature_field; name = :air_temperature)
 bcs = PrescribedSurfaceTemperature(:air_temperature)
 
 # Wrap the Terrarium model as a SpeedyWeather land component
-land = SpeedyWeather.LandModel(
+land = Speedy.LandModel(
     spectral_grid, soil_model;
-    timestepper = ForwardEuler(eltype(grid)),
+    inputs = InputSources(Tair_input),
     boundary_conditions = bcs,
-    input_variables = Terrarium.variables(Tair_input),
     Δt = 300.0,
 )
 
 # Build the coupled PrimitiveDryModel
 land_sea_mask = Speedy.RockyPlanetMask(land.spectral_grid)
 output = Speedy.NetCDFOutput(land.spectral_grid, Speedy.PrimitiveDryModel; nlayers_soil = land.geometry.nlayers, path = "outputs/")
-time_stepping = Speedy.Leapfrog(land.spectral_grid, Δt_at_T31 = Minute(15))
+time_stepping = Speedy.Leapfrog(land.spectral_grid, Δt_at_T32 = Minute(15))
 primitive_dry_coupled = Speedy.PrimitiveDryModel(
     land.spectral_grid;
     land,
@@ -69,13 +69,13 @@ Tsoil_fig = heatmap(
     title = "", size = (800, 400),
 )
 
-# Atmosphere variables
+# Atmosphere variables (grid temperature and pressure carry a trailing leapfrog time dimension)
 Tair_fig = heatmap(
-    sim_coupled.variables.grid.temperature[:, 8] .- 273.15,
+    sim_coupled.variables.grid.temperature[:, 8, 1] .- 273.15,
     title = "Air temperature", size = (800, 400),
 )
 pres_fig = heatmap(
-    exp.(sim_coupled.variables.grid.pressure),
+    exp.(sim_coupled.variables.grid.pressure[:, 1]),
     title = "Surface pressure", size = (800, 400),
 )
 srad_fig = heatmap(

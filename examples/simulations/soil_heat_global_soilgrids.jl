@@ -24,9 +24,8 @@ import DisplayAs #hide
 # NumericalEarth.jl provides the `SoilGrids2` dataset together with download and
 # preprocessing machinery, and, through its Terrarium extension, the method that turns it into
 # Terrarium input sources.
-using NumericalEarth.SoilGrids: SoilGrids2
+using NumericalEarth.SoilGrids: SoilGrids2, Clenshaw10km
 
-input_dir = "inputs" #hide
 @info "Current working directory: $(pwd())" #hide
 
 # First we check if a GPU is available and choose the architecture correspondingly.
@@ -36,9 +35,11 @@ arch = CUDA.functional() ? GPU() : CPU()
 # As in the [global example](@ref soil_heat_global), we load a land-sea mask at ~1° resolution
 # and set up a masked [`ColumnRingGrid`](@ref) with 30 exponentially spaced soil layers.
 NF = Float32
-land_sea_frac = convert.(NF, dropdims(Raster(joinpath(input_dir, "era5-land_land_sea_mask_N72.nc")), dims = Ti))
-land_sea_frac_field = RingGrids.FullGaussianGrid(Matrix(land_sea_frac), input_as = Matrix)
-land_mask = land_sea_frac_field .> 0.5
+land_sea_frac_native = RingGrids.Field(arch, ERA5LandInvariants(), "lsm"; NF)
+ring_grid = on_architecture(arch, RingGrids.FullGaussianGrid(72))
+land_sea_frac = RingGrids.interpolate(ring_grid, land_sea_frac_native)
+land_mask = land_sea_frac .> 0.5
+land_mask_cpu = on_architecture(CPU(), land_mask)
 grid = ColumnRingGrid(arch, NF, ExponentialSpacing(N = 30), land_mask.grid, land_mask)
 grid_lon, grid_lat = RingGrids.get_lonlats(grid.rings) # in radians
 grid_latd = rad2deg.(grid_lat) # latitude in degrees
@@ -53,9 +54,9 @@ grid_latd = rad2deg.(grid_lat) # latitude in degrees
 # for the full reference. NumericalEarth.jl downloads the data on first use (~several hundred
 # MB, cached afterwards), converts the fractions to the unit interval, and returns Oceananigans
 # `Field`s with the vertical axis ordered from the deepest layer (k=1, 100-200 cm) to the
-# surface layer (k=6, 0-5 cm). `InputSources(SoilGrids2(), grid)` regrids each horizon onto our
+# surface layer (k=6, 0-5 cm). `InputSources(SoilGrids2(grid_type = Clenshaw10km), grid)` regrids each horizon onto our
 # ring grid and normalizes the texture fractions of each horizon to sum to one.
-soilgrids_inputs = InputSources(SoilGrids2(), grid)
+soilgrids_inputs = InputSources(SoilGrids2(grid_type = Clenshaw10km), grid)
 
 fig = heatmap(RingGrids.Field(on_architecture(CPU(), soilgrids_inputs.sources[2].field), grid)[:, 1])
 DisplayAs.PNG(fig) #hide
@@ -72,12 +73,12 @@ soil = SoilEnergyWaterCarbon(eltype(grid); hydrology = SoilHydrology(eltype(grid
 climatology = LatitudinalClimatology(NF)
 energy_initializer = QuasiThermalSteadyState(NF; T₀ = climatology, Qgeo = NF(0.05))
 initializer = SoilInitializer(NF; energy = energy_initializer, hydrology = DefaultInitializer(NF))
-model = SoilModel(grid; soil, initializer)
+model = SoilModel(grid; soil, initializer, timestepper = ForwardEuler(NF))
 
-lon_masked = grid_lon[land_mask]
-latd_masked = grid_latd[land_mask]
+lon_masked = grid_lon[land_mask_cpu]
+latd_masked = grid_latd[land_mask_cpu]
 
-function get_temperature_bc(lon::AbstractVector, latd::AbstractVector, amplitude = 10.0)
+function get_temperature_bc(lon::AbstractVector, latd::AbstractVector, climatology, amplitude = 10.0)
     lon_device = on_architecture(arch, NF.(lon))
     lat_device = on_architecture(arch, NF.(latd))
     function periodic_bc(x::NF, t::NF) where {NF}
@@ -91,11 +92,11 @@ function get_temperature_bc(lon::AbstractVector, latd::AbstractVector, amplitude
     return periodic_bc
 end
 
-bc = PrescribedSurfaceTemperature(:T_ub, get_temperature_bc(lon_masked, latd_masked))
+bc = PrescribedSurfaceTemperature(:T_ub, get_temperature_bc(lon_masked, latd_masked, climatology))
 
 # Initialize the model; the input sources are matched to the namespaced input variables of
 # the prescribed soil horizons.
-integrator = initialize(model, ForwardEuler(NF); inputs = soilgrids_inputs, boundary_conditions = bc)
+integrator = initialize(model; inputs = soilgrids_inputs, boundary_conditions = bc)
 
 # We can verify that the SoilGrids texture has been correctly assigned to the first horizon:
 sand1 = RingGrids.Field(arch, interior(integrator.state.namespaces.horizon1.sand_fraction), grid)
