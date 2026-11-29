@@ -16,6 +16,21 @@
 
 Terrarium is being developed alongside [SpeedyWeather.jl](https://github.com/SpeedyWeather/SpeedyWeather.jl) and [Oceananigans.jl](https://github.com/CliMA/Oceananigans.jl) as the land component of a new, user-friendly, and fully GPU/AD-compatible Earth System Model in the Julia programming language.
 
+## Models
+
+Terrarium currently provides several standalone model types:
+
+- [`SoilModel`](https://numericalearth.github.io/Terrarium.jl/dev/models/soil_model/): a 1D column model of coupled energy, water, and carbon in the soil, including heat conduction, freeze-thaw (e.g. permafrost), and variably saturated water flow following the Richards equation.
+- [`SnowModel`](https://numericalearth.github.io/Terrarium.jl/dev/models/snow_model/): a minimal standalone model of a single-layer snowpack driven by prescribed atmospheric forcing and surface fluxes, intended mainly for testing the snow physics in isolation.
+- [`VegetationModel`](https://numericalearth.github.io/Terrarium.jl/dev/models/vegetation_model/): a standalone model of natural vegetation for a single plant functional type, covering photosynthesis, stomatal conductance, respiration, phenology, and carbon dynamics under prescribed atmospheric forcing.
+- [`LandModel`](https://numericalearth.github.io/Terrarium.jl/dev/models/land_model/): a fully coupled land surface model that combines soil, snow, vegetation, surface energy balance, and surface hydrology with atmospheric forcing, representing a single homogeneous land surface tile in each grid cell.
+
+Models can be instantiated on any valid [Oceananigans grid](https://clima.github.io/OceananigansDocumentation/stable/grids/):
+
+- [`ColumnGrid`](https://numericalearth.github.io/Terrarium.jl/dev/api_index/#Terrarium.ColumnGrid): a special case of Oceananigans [`RectilinearGrid`](https://clima.github.io/OceananigansDocumentation/stable/appendix/library/#Oceananigans.Grids.RectilinearGrid) for 1D column models that are laterally independent. This is the standard grid choice for point simulations at one or more individual sites.
+- [`ColumnRingGrid`](https://numericalearth.github.io/Terrarium.jl/dev/api_index/#Terrarium.ColumnRingGrid): an extension of `RectilinearGrid` defined over a global grid from SpeedyWeather's [`RingGrids`](https://speedyweather.github.io/SpeedyWeatherDocumentation/stable/ringgrids/) package; suitable for global simulations coupled with a [SpeedyWeather](https://github.com/SpeedyWeather/SpeedyWeather.jl) atmosphere or forced by a global, gridded dataset of meteorological data like [ERA5](https://www.ecmwf.int/en/forecasts/dataset/ecmwf-reanalysis-v5).
+- Any native Oceananigans grid such as [`LatitudeLongitudeGrid`](https://clima.github.io/OceananigansDocumentation/stable/appendix/library/#Oceananigans.Grids.LatitudeLongitudeGrid) or [`OrthogonalSphericalShellGrid`](https://clima.github.io/OceananigansDocumentation/stable/appendix/library/#Oceananigans.Grids.OrthogonalSphericalShellGrid); suitable for coupling with [NumericalEarth.jl](https://github.com/NumericalEarth/NumericalEarth.jl) (still WIP).
+
 ## Installation
 
 You can install and use Terrarium as a Julia package by typing `]` in your REPL and running:
