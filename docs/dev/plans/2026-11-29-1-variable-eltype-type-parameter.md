@@ -1,6 +1,6 @@
 # Make the `Variable` element type a type parameter
 
-> Status: **in progress**. Plan approved; implementation under way.
+> Status: **completed**. Implemented; the full test suite passes.
 
 Date of initial draft: 2026-11-29
 
