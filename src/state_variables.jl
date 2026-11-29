@@ -692,4 +692,3 @@ function Base.show(io::IO, state::StateVariables{NF}) where {NF}
     println(io)
     return print(io, "└─ Timestepper cache: $(nameof(typeof(state.timestepper_cache)))")
 end
-
