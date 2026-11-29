@@ -239,6 +239,20 @@ With a snow albedo of 0.5, it melts at 60.7 mm/day over the same window and melt
 Before the tiling, the same column melted at about 1 mm/day (0.8) and 1.4 mm/day (0.5).
 The snowpack energy budget closes to a relative error of 10⁻¹⁵, and the time-integrated drainage equals the surface water input (infiltration plus surface runoff) to round-off.
 
+Comparison with the untiled solve, run on the Phase 1 commit `b0f9b8e71` in the warm column of the issue (15 °C air, 250 W/m² shortwave, 0.3 m SWE, 2 days at a 15-minute step):
+
+| Quantity | Blended solve | Blended solve + 0 °C clamp | Tiled solve |
+|---|---|---|---|
+| Skin temperature | +11.5 °C | 0 °C | 0 °C (snow tile) |
+| Mean energy into the pack top | 3.1 W/m² | 180 W/m² | 167 W/m² |
+| Change in SWE | −0.13 mm/day | −33.1 mm/day | −29.7 mm/day |
+| Drained meltwater | 0 | 34.7 mm/day | 31 mm/day |
+
+The blended solve confirms the bug, worse than the issue states: at 97 % snow cover the skin settles above 11 °C, the pack receives only enough energy to warm to 0 °C, and the surplus goes into the 3 % snow-free patch (about 340 W/m² per unit snow-free area).
+The clamp experiment limited the blended skin temperature to 0 °C after the solve wherever snow is present and routed the remaining energy balance residual into the pack top.
+It brings the melt rate within about 11 % of the tiled solve but pins the snow-free fraction to 0 °C as well, crediting its share of the absorbed energy to melt and reversing its ground heat flux.
+It also defines the melt energy as whatever residual is left, so a nonconverged solve passes unnoticed, and the Newton solve stalls when seeded at exactly 0 °C (the step bound of `RootSolver` near zero), which sent about 100 W/m² of spurious cooling into the pack for two to three steps after each warm-to-cold transition.
+
 Verification beyond the tests:
 
 - Run the column melt test configuration with snow albedo 0.8 and 0.5 and record the melt rates in the PR.
@@ -284,6 +298,8 @@ Verification beyond the tests:
 - Snow at temperatures above 0 °C remains possible inside the bulk pack only through the energy closure, as now; the limit applies to the surface.
 - Reverse-mode differentiation differentiates the executed Newton iterations of the skin temperature solves, not the implicit function of the root, so a solve seeded at its own root yields the derivative at a fixed skin temperature (found in Phase 5; documented in the `ImplicitSkinTemperature` docstring).
   Reverse-mode compilation of the launch-level tiled solve with Enzyme did not finish within 1.5 h on Julia 1.10, so the adjoint is tested at the kernel-function level.
+  A rerun with Adapt restricted to 4.7 (4.7.4, avoiding the Adapt 4.8 compile regression on Julia 1.10) was still compiling after 10 minutes at 1.7 GB, so the regression is not the cause.
+  No test differentiated the untiled implicit solve at the launch level before this plan either, so the gap predates the tiling, which roughly doubles the work in the solve.
 
 ## Future work
 
@@ -293,6 +309,7 @@ Verification beyond the tests:
 - Canopy snow interception and a vegetation tile that can protrude through the snowpack.
 - Cover tiles (bare, vegetated, or per plant functional type) as sibling or enclosing namespaces, with the snow split applied inside each; the tile weights then become `f_cover · f_snow|cover`.
 - Pass tile-aware fluxes (water vapor mass flux, radiative temperature) explicitly to SpeedyWeather.
+- An implicit-function adjoint rule (`EnzymeRules`) for the skin temperature root solve, `dT*/dp = −(∂R/∂T)⁻¹ ∂R/∂p` at the converged root, applying to both tiles and the untiled solve; it would remove the Newton iterations from the reverse pass and give the implicit derivative regardless of the seed (separate plan and pull request).
 
 ## Revision log
 
