@@ -78,7 +78,7 @@ julia --project=examples -e "import Pkg; Pkg.instantiate()"
 which declares some additional dependencies that are needed for some of the example scripts. Note that this may take a few minutes to finish precompiling. Once finished, you can execute the example scripts within this environment:
 
 ```
-julia --project=examples examples/simulations/soil_heat_global.jl
+julia --project=examples examples/simulations/soil_global.jl
 ```
 
 You can also `activate` the example project environment from your REPL by first entering the package manager with `]` and then running the command `activate examples`. This will let you interactively execute the examples from the REPL or your preferred IDE.

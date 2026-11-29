@@ -1,5 +1,5 @@
-# # [Soil heat conduction at global scale](@id soil_heat_global)
-# Here we extend the single column soil heat conduction [example](@ref soil_heat_column)
+# # [Global soil simulation](@id soil_global)
+# Here we extend the single column soil [example](@ref soil_heat_column)
 # to do global scale simulations, accelerated by GPU (if available). The soil is heterogeneous,
 # with a multi-layer stratigraphy whose texture (sand/silt/clay fractions) is prescribed from the
 # [SoilGrids 2.0](https://soilgrids.org) dataset, accessed via
@@ -154,7 +154,7 @@ using Oceananigans: JLD2Writer, TimeInterval, prettytime
 using JLD2
 
 output_dir = mkpath("outputs") #hide
-output_file = joinpath(output_dir, "soil_heat_global.jld2")
+output_file = joinpath(output_dir, "soil_global.jld2")
 
 simulation = Simulation(integrator; Δt = 300.0, stop_time = 10 * 24 * 3600.0)
 simulation.output_writers[:temperature] = JLD2Writer(

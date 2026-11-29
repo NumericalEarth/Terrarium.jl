@@ -43,7 +43,7 @@ To run the example scripts, you will need to set the project directory to the `e
 
 ```
 julia --project=examples -e "import Pkg; Pkg.instantiate()"
-julia --project=examples examples/simulations/soil_heat_global.jl
+julia --project=examples examples/simulations/soil_global.jl
 ```
 
 You can also directly `activate` the example project environment from your REPL by first entering the package manager with `]` and then running the command `activate examples` followed by `instantiate`.

@@ -122,7 +122,7 @@ function build_model(::Val{:soil_richards_column_implicit}, arch, NF)
 end
 
 # --- :soil_heat_global — global ColumnRingGrid SoilModel (heat conduction) --------------
-# Mirrors examples/simulations/soil_heat_global.jl, but with a synthetic all-land mask
+# Mirrors examples/simulations/soil_global.jl, but with a synthetic all-land mask
 # (no NetCDF inputs in CI) and a purely functional, smooth surface BC (no array gather).
 
 function build_model(::Val{:soil_heat_global}, arch, NF)

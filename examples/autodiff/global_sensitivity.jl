@@ -11,7 +11,7 @@
 # [Reactant differentiation example](@ref): the model is built on `ReactantState()`, the stepping
 # loop [`run_timesteps!`](@ref) is traced with a checkpointing scheme, and `Enzyme.autodiff`
 # differentiates through the whole compiled rollout. The physical setup mirrors the ERA5-forced
-# global soil heat example (`examples/simulations/soil_heat_global_era5.jl`).
+# global soil example (`examples/simulations/soil_global_era5.jl`).
 
 using Terrarium
 using Reactant, CUDA   # CUDA is required by Reactant's kernel integration, even on CPU

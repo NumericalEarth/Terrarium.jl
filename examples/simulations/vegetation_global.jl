@@ -22,7 +22,7 @@ NF = Float32
 @info "Setting up simulation on $arch" #hide
 
 # ## Grid and land mask
-# As in the [global soil heat example](@ref soil_heat_global), we build a masked
+# As in the [global soil example](@ref soil_global), we build a masked
 # [`ColumnRingGrid`](@ref) at the native ~10km resolution of ERA5-Land, keeping only grid points with
 # >50% land cover.
 land_sea_frac = RingGrids.Field(arch, ERA5LandInvariants(), "lsm"; NF)

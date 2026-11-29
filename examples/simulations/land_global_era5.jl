@@ -39,7 +39,7 @@ NF = Float32
 @info "Setting up global land simulation on $arch" #hide
 
 # ## Grid and land mask
-# As in the [global soil heat example](@ref soil_heat_global), we build a masked
+# As in the [global soil example](@ref soil_global), we build a masked
 # [`ColumnRingGrid`](@ref) at ~1° resolution (72 Gaussian rings), keeping only grid points with more
 # than 50% land cover. The land-sea mask is loaded from the ERA5-Land invariants asset and regridded
 # onto the model grid. We use an exponentially-spaced soil column so that the near-surface layers,
