@@ -239,3 +239,71 @@ end
         @test E_diag[1, 1, 1] ≈ (1 - f) * E_sf rtol = 1.0e-12
     end
 end
+
+@testset "Tiled SEB: initialization and persistence of the tile skin temperatures" begin
+    NF = Float64
+    model = tile_test_model(NF)
+    integrator = tile_test_state(model; snow_water_equivalent = 0.3, snow_temperature = -4.0, ground_temperature = 2.0, warm_forcing...)
+    state = integrator.state
+    grid = get_grid(model)
+    seb = model.surface_energy_balance
+    # the snow-free tile and the grid cell are seeded from the ground temperature, the snow-covered tile from the
+    # snow temperature limited to the melting point
+    Terrarium.initialize!(state, grid, seb, model.snow)
+    T_ground = value(state.ground_temperature)
+    @test value(state.skin_temperature) == T_ground
+    @test value(state.snow_free.skin_temperature) == T_ground
+    @test value(state.snow.skin_temperature) == value(state.snow_temperature)
+    @test value(state.snow.skin_temperature) < 0
+    set!(state.snow_temperature, 0.5)
+    Terrarium.initialize!(state, grid, seb, model.snow)
+    @test value(state.snow.skin_temperature) == 0
+    set!(state.snow_temperature, -4.0)
+    # the solved tile skin temperatures persist as the initial guesses of the next solve: re-solving the same
+    # state starts at the roots and leaves them unchanged
+    solve_surface!(state, model)
+    Ts_snow_free = value(state.snow_free.skin_temperature)
+    Ts_snow = value(state.snow.skin_temperature)
+    @test Ts_snow_free != T_ground
+    solve_surface!(state, model)
+    @test value(state.snow_free.skin_temperature) ≈ Ts_snow_free atol = 1.0e-8
+    @test value(state.snow.skin_temperature) ≈ Ts_snow atol = 1.0e-8
+end
+
+@testset "Tiled SEB: per-tile diagnostics" begin
+    NF = Float64
+    model = tile_test_model(NF)
+    grid = get_grid(model)
+    constants = model.constants
+    evtr = Terrarium.get_evapotranspiration(model.surface_hydrology)
+    for (forcing, limited) in ((warm_forcing, true), (cold_forcing, false))
+        integrator = tile_test_state(model; snow_water_equivalent = 0.05, snow_temperature = -2.0, ground_temperature = 2.0, forcing...)
+        state = solve_surface!(integrator.state, model)
+        f = value(state.snow_cover_fraction)
+        @test 0 < f < 1
+        # skin temperature residuals: the snow-free tile is converged, and the grid-cell diagnostic reports it
+        r_snow_free = Terrarium.diagnose_skin_temperature_residual(state, model, SnowFree())[1, 1, 1]
+        @test r_snow_free ≈ 0 atol = 1.0e-6
+        @test Terrarium.diagnose_skin_temperature_residual(state, model)[1, 1, 1] == r_snow_free
+        # the snow-covered tile is converged while the limit is inactive; while it is active, the residual is the
+        # surface-melt surplus Q_melt carried across the snow conduction, Q_melt·d_snow/(2κ_snow) ≤ 0
+        r_snow = Terrarium.diagnose_skin_temperature_residual(state, model, SnowCovered())[1, 1, 1]
+        _, κ_snow, d_snow = Terrarium.snow_thermal_interface(1, 1, grid, state, model.snow, constants)
+        Q_melt = value(state.snow_melt_energy_flux) / f
+        if limited
+            @test Q_melt < 0
+            @test r_snow ≈ Q_melt * d_snow / (2κ_snow) rtol = 1.0e-8
+        else
+            @test Q_melt == 0
+            @test r_snow ≈ 0 atol = 1.0e-6
+        end
+        # evaporation per unit tile area: the snow-free evapotranspiration and the snow-covered sublimation, whose
+        # area-weighted values are the grid-cell means
+        E_snow_free = Terrarium.diagnose_evaporation_flux(state, model, SnowFree())[1, 1, 1]
+        E_snow = Terrarium.diagnose_evaporation_flux(state, model, SnowCovered())[1, 1, 1]
+        @test E_snow_free ≈ Terrarium.total_evapotranspiration_flux(1, 1, grid, state.snow_free, evtr) rtol = 1.0e-12
+        @test E_snow == value(state.snow.sublimation)
+        @test Terrarium.diagnose_evaporation_flux(state, model)[1, 1, 1] ≈ (1 - f) * E_snow_free rtol = 1.0e-12
+        @test value(state.sublimation) ≈ f * E_snow rtol = 1.0e-12
+    end
+end

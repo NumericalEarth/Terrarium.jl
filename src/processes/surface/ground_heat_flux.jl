@@ -5,7 +5,7 @@
 
 Ground heat flux `G` diagnosed from the rest of the surface energy balance. With all fluxes positive
 upward (aligned with `+z`), the energy arriving at the skin from below must balance the radiative and
-turbulent losses above, so the atmosphere-side *demand* is the residual `G = R_net + H_s + H_l`.
+turbulent losses above, so the atmosphere-side *demand* is the residual `G = R_net + H + LE`.
 
 How that demand is realized depends on the skin temperature scheme: [`PrescribedSkinTemperature`](@ref)
 does not calculate `G` as a conductive flux and stores the demand, whereas
@@ -30,7 +30,7 @@ the atmosphere-side surface energy budget. Nothing is computed: `compute_ground_
 so whatever was written into the `ground_heat_flux` is passed on directly the ground (soil) top boundary
 condition. The same positive-upward convention applies as for [`DiagnosedGroundHeatFlux`](@ref).
 
-Note that with all four surface fluxes prescribed, the residual identity `G = R_net + H_s + H_l` is
+Note that with all four surface fluxes prescribed, the residual identity `G = R_net + H + LE` is
 *not* enforced by construction; it is the caller's responsibility to supply a consistent set.
 """
 struct PrescribedGroundHeatFlux{NF} <: AbstractGroundHeatFlux{NF} end
@@ -85,7 +85,7 @@ The ground heat flux is a prescribed input variable, so there is nothing to diag
     $TYPEDSIGNATURES
 
 Compute the ground heat flux *demand* at grid cell `i, j`: the flux implied by the radiative budget and
-the turbulent fluxes, `G = R_net + H_s + H_l`. This is the quantity the implicit skin temperature solve
+the turbulent fluxes, `G = R_net + H + LE`. This is the quantity the implicit skin temperature solve
 inverts its conduction relation against. The radiative and turbulent flux terms are read through the
 accessors of the `seb` sub-processes that own them.
 """
@@ -98,10 +98,10 @@ accessors of the `seb` sub-processes that own them.
     rad = get_radiative_fluxes(seb)
     turb = get_turbulent_fluxes(seb)
     R_net = surface_net_radiation(i, j, grid, fields, rad)
-    H_s = sensible_heat_flux(i, j, grid, fields, turb)
-    H_l = latent_heat_flux(i, j, grid, fields, turb)
+    H = sensible_heat_flux(i, j, grid, fields, turb)
+    LE = latent_heat_flux(i, j, grid, fields, turb)
     # Compute ground heat flux
-    G₀ = compute_ground_heat_flux_demand(ghf, R_net, H_s, H_l)
+    G₀ = compute_ground_heat_flux_demand(ghf, R_net, H, LE)
     return G₀
 end
 
@@ -119,17 +119,17 @@ is not re-closed from the radiative and turbulent terms.
 
 Compute the residual ground heat flux that would close the surface energy balance. With all fluxes
 positive upward (aligned with `+z`), the energy arriving at the skin from below must balance
-the radiative and turbulent losses above, so `G = R_net + H_s + H_l`.
+the radiative and turbulent losses above, so `G = R_net + H + LE`.
 """
-@inline function compute_ground_heat_flux_demand(::DiagnosedGroundHeatFlux, R_net, H_s, H_l)
-    G₀ = R_net + H_s + H_l
+@inline function compute_ground_heat_flux_demand(::DiagnosedGroundHeatFlux, R_net, H, LE)
+    G₀ = R_net + H + LE
     return G₀
 end
 
 """
     $TYPEDSIGNATURES
 
-For `PrescribedSkinTemperature`, set the ground heat flux directly to the demand, i.e. `G₀ = R_net + H_s + H_l`.
+For `PrescribedSkinTemperature`, set the ground heat flux directly to the demand, i.e. `G₀ = R_net + H + LE`.
 """
 @propagate_inbounds function compute_ground_heat_flux(
         i, j, grid, fields,

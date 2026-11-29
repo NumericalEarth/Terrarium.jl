@@ -126,6 +126,15 @@ end
 """
     $TYPEDSIGNATURES
 
+Total evapotranspiration flux (m/s liquid water) of the snow-covered `tile` stored in `fields`, i.e. its
+`sublimation` per unit snow-covered area; `fields` must be those of the tile (see [`get_fields`](@ref) with a
+tile marker).
+"""
+@propagate_inbounds total_evapotranspiration_flux(i, j, grid, fields, ::SnowCovered) = fields.sublimation[i, j, end]
+
+"""
+    $TYPEDSIGNATURES
+
 Vapor conductance (m/s) of the saturated snow surface at grid cell `i, j`, `g = 1/rₐ` for the aerodynamic
 resistance `rₐ`, i.e. without a surface resistance factor. It is independent of the skin temperature and is
 held fixed during the skin temperature solve, like the conductances of the snow-free tile.

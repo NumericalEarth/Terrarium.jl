@@ -67,7 +67,7 @@ The albedo is deliberately left free: with prescribed radiative fluxes it only f
 that is itself prescribed, so it is inert.
 
 !!! warning
-    With all fluxes prescribed, the residual identity `G = R_net + H_s + H_l` is not enforced by
+    With all fluxes prescribed, the residual identity `G = R_net + H + LE` is not enforced by
     construction. It is the caller's responsibility to supply a mutually consistent set of fluxes.
 """
 const PrescribedSurfaceEnergyBalance{NF, Albedo} = SurfaceEnergyBalance{

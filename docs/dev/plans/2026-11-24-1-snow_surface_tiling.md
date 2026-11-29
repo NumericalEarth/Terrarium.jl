@@ -1,6 +1,6 @@
 # Snow and snow-free surface tiles with a melting-point-limited snow skin
 
-> Status: **in progress**. Revision 1 approved on 2026-11-26; implementation in phases on branch `bg/snow-surface-tiling`.
+> Status: **completed** except for the coupled SpeedyWeather GPU run and the GPU test run, which the user performs. Phases 1 to 5 are implemented on branch `bg/snow-surface-tiling`.
 
 Date of initial draft: 2026-11-24
 
@@ -234,6 +234,11 @@ New and updated tests in `test/surface/` and `test/snow/`:
 - **Reactant:** the change touches kernels used under Reactant; leave `test/reactant/` to CI unless the Reactant tests fail there.
 - **GPU:** run the snow and surface test files on a GPU node (the user submits the job).
 
+Results of the column melt test (Phase 5): with the snow albedo of 0.8, the 0.3 m pack melts at 42.8 mm/day over the first 4 days (liquid production plus drainage), against an energy-budget lower bound of 13.0 mm/day from the absorbed radiation at 0 °C, and melts out after about 7.5 days.
+With a snow albedo of 0.5, it melts at 60.7 mm/day over the same window and melts out after about 5.5 days.
+Before the tiling, the same column melted at about 1 mm/day (0.8) and 1.4 mm/day (0.5).
+The snowpack energy budget closes to a relative error of 10⁻¹⁵, and the time-integrated drainage equals the surface water input (infiltration plus surface runoff) to round-off.
+
 Verification beyond the tests:
 
 - Run the column melt test configuration with snow albedo 0.8 and 0.5 and record the melt rates in the PR.
@@ -262,16 +267,23 @@ Verification beyond the tests:
   This is pre-existing behavior, but the plan makes it happen at every melt-out with larger fluxes.
   JULES avoids it by capping melt at the snow available in the step, which is a discrete-time rule Terrarium does not allow.
   The fractional cover damps it (`f` is small when the pack is thin), and the melt-out test quantifies it; routing the surplus of a fully liquid pack into `soil_heat_flux` is left to a follow-up.
+  Measured (Phase 5, `test/snow/snow_melt_tests.jl`): a 0.02 m pack under the column melt forcing is below 1 μm of SWE after 112 steps (28 h), fully liquid, with `snow_energy` = 2.45·10⁴ J/m² above the fully melted reference, 0.37 % of the latent heat of the initial pack.
+  Since the implicit drainage empties the pack only asymptotically, the SWE never reaches exactly zero, so `enforce_snow_constraints!` does not discard this energy: it stays with the vanishing pack, which with `f → 0` essentially no longer exchanges it (it grows by about 0.6 % over the following day), and the snowpack energy budget keeps closing to round-off.
 - The prescribed surface energy balance does not tile; the coupler owns the fluxes and the snow surface flux keeps its conductive form.
 - Two solves in every cell: with a snow component in the model, the snow tile solve runs in every grid cell on every step, including cells that are snow-free (`f = 0`).
   The kernel rules leave no clean way to skip it per cell: a data-dependent early return is control flow the Reactant raise cannot handle, a mask cannot skip Newton iterations, and launching over snow-covered cells only would need an allocated index list.
   The marginal cost is one additional solve's worth of flux evaluations per cell, since the current blended solve already evaluates the snow conduction and sublimation terms everywhere; the soil, Richards, and drainage kernels are unaffected.
   The CPU and GPU benchmarks on the branch are the acceptance gate.
+  Measured in Phase 5 with a timing script (not the benchmark suite) on one CPU thread with Julia 1.10, `Float64`, 30 soil layers, and the default `LandModel` with `SingleLayerSnow`, Richards-equation soil hydrology, the IMEX timestepper, and the default `RootSolver`, timing `timestep!` after 10 warm-up steps (best of three repetitions): a full step costs 0.82 ms on the branch versus 0.61 ms at the base revision on a single column (2000 steps, ratio 1.35), 222 ms versus 206 ms on a 2048-column global grid (`FullGaussianGrid(16)`) without vegetation (300 steps, ratio 1.08), and 693 ms versus 650 ms on the same grid with prognostic vegetation (300 steps, ratio 1.07).
+  The node was shared with other jobs, so the ratios carry a few percent of noise; the base revision does not run on Julia 1.12 or later (fixed on this branch in `d52870eea`), hence Julia 1.10.
+  The second solve thus adds about a third to the step of a single column, where the surface kernels dominate, and well under a tenth on a global grid, where the soil, Richards, and vegetation kernels dominate.
   If the overhead is unacceptable, the fallback is the pinned single-solve scheme considered during review (one Newton solve with the snow part clamped at 0 °C inside the residual, plus two flux evaluations at 0 °C to select the branch), which shares the per-tile flux code and namespaces of this plan but approximates patchy snow.
 - The standalone flux launches of the diagnosed radiative and turbulent fluxes are not available with snow.
 - SpeedyWeather converts the aggregated latent heat flux to a humidity flux with the latent heat of vaporization only, so the sublimation part is slightly misconverted (about 13 %).
   Passing the water vapor mass flux instead belongs in the SpeedyWeather extension (to be recorded in `docs/dev/upstream`).
 - Snow at temperatures above 0 °C remains possible inside the bulk pack only through the energy closure, as now; the limit applies to the surface.
+- Reverse-mode differentiation differentiates the executed Newton iterations of the skin temperature solves, not the implicit function of the root, so a solve seeded at its own root yields the derivative at a fixed skin temperature (found in Phase 5; documented in the `ImplicitSkinTemperature` docstring).
+  Reverse-mode compilation of the launch-level tiled solve with Enzyme did not finish within 1.5 h on Julia 1.10, so the adjoint is tested at the kernel-function level.
 
 ## Future work
 
@@ -317,3 +329,21 @@ Verification beyond the tests:
   The snow-covered tile stores its own vapor conductance `sublimation_conductance = 1/rₐ` alongside the `sublimation`, so that both tiles follow the same pattern of conductances held fixed during the skin temperature solve and fluxes recomputed at the solved temperature.
 
   > Refactor sublimation out of the snow code and into ET on the snow-covered path. Commit this separately.
+- Rev 5 (2026-11-28, Claude Opus 5.5 (claude-opus-5-5), Claude Code): Phase 5 (initialization, diagnostics, tests, documentation, and the cost of the second solve); physics unchanged.
+  The `initialize!` seeding moved forward to Phase 3 (Rev 2) had seeded the snow-covered tile from the ground temperature; it now seeds it from `min(T_snow, 0 °C)` as planned, through a small kernel (`compute_initial_skin_temperature!`), since the snow temperature is a field.
+  The per-tile diagnostics take a tile marker (`SnowFree()` or `SnowCovered()`) rather than a namespace name, and the methods without a tile are unchanged.
+  `diagnose_skin_temperature_residual(state, model, tile)` evaluates the new kernel function `compute_skin_temperature_residual` on the stored tile state; on the snow-covered tile it equals `Q_melt·d_snow/(2κ_snow) ≤ 0` while the limit is active, which the tests check.
+  `diagnose_evaporation_flux(state, model, tile)` reports the evapotranspiration per unit tile area, the sublimation on the snow-covered tile through a new `SnowCovered` method of `total_evapotranspiration_flux`.
+  The column melt test (`test/snow/snow_melt_tests.jl`) runs the full 30 days (2880 steps, about 1.5 min on the CPU including compilation); since the 0.3 m pack melts out after about 7.5 days, the melt-rate bound is evaluated over the first 4 days, and the albedo comparison (0.8 versus 0.5) is part of the test (see the results under Testing and verification).
+  The rain term of the melt-to-runoff check is zero, since the column has no precipitation.
+  The melt-out test showed that the implicit drainage empties the pack only asymptotically, so the energy above the fully melted reference is not discarded at melt-out but stays with the vanishing pack (Known limitations updated with the measured value).
+  The no-snow regression against the base revision and the cold-conditions comparison are covered by the existing tests that compare the tiled solve at zero snow cover with the untiled solve and check the inactive limit under cold forcing; a direct comparison with the base revision inside the suite is not possible.
+  The notation of the documentation pages and docstrings follows the plan (`H`, `LE`, and `Q_topˢⁿ` in place of `H_s`, `H_l`, and `S`), including the argument names of `compute_ground_heat_flux_demand`.
+  The Enzyme check (`test/differentiability/snow_model_diff.jl`) differentiates the kernel functions of the snow-covered tile solve and the aggregation at a grid cell rather than the launch-level `solve_surface_energy_balance!`: the reverse-mode compilation of the launch-level solve with Enzyme on Julia 1.10 had not finished after about 1.5 h (6 GB, in Enzyme's attributor pass) and was abandoned, while the kernel-function form compiles in about 4 min.
+  It checks the gradient of `f·Q_topˢⁿ` with respect to the air temperature and the downwelling shortwave radiation against central finite differences (relative tolerance 10⁻⁴) on both sides of the melting-point limit, and against the analytic `−f·(1 − α_snow)` while the limit is active.
+  It also showed that the derivative is that of the executed Newton iterations: seeded at its own root, the solve takes no iteration and Enzyme returns the derivative at a fixed skin temperature (−4.27 instead of −0.32 W/m²/K under the cold forcing), so the test seeds the tile at 0 °C, and the limitation is documented in the `ImplicitSkinTemperature` docstring and on the skin temperature page.
+  The cost of the second solve was measured with a timing script on a single column and a 2048-column global grid on Julia 1.10, since the base revision does not run on Julia 1.12 or later; the ratios are recorded in the Known limitations (1.35 on a column, 1.07 to 1.08 on the global grid).
+  The draft doc build was not run, since the docs environment cannot be instantiated in the sandbox (it refreshes a git dependency over SSH); every `@docs` entry of the edited pages was checked by hand against the docstrings with a script mimicking Documenter's signature lookup.
+  The coupled SpeedyWeather run and the GPU test run remain for the user.
+
+  > Implement phase 5

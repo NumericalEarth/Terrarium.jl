@@ -21,7 +21,7 @@ The prognostic snow energy is the depth-integrated (column) internal energy ``\b
 \end{equation}
 ```
 where ``Q_\text{top}`` is the net surface heat flux (the surface energy balance closure flux over the
-snow), ``Q_\text{base}`` is the conductive heat flux at the snow base, ``Q_\text{precip}`` is the nondirectional (positive) sensible/latent heat advected by precipitation (see [Snow mass balance](@ref)), and ``Q_\text{subl}`` is an advective correction for energy loss due to sublimation. Meltwater drains as liquid water at 0 °C, which is the zero-enthalpy reference of the enthalpy closure below, so it carries no enthalpy out of the snowpack and thus no explicit meltwater energy flux is needed.
+snow, see below), ``Q_\text{base}`` is the conductive heat flux at the snow base, ``Q_\text{precip}`` is the nondirectional (positive) sensible/latent heat advected by precipitation (see [Snow mass balance](@ref)), and ``Q_\text{subl}`` is an advective correction for energy loss due to sublimation. Meltwater drains as liquid water at 0 °C, which is the zero-enthalpy reference of the enthalpy closure below, so it carries no enthalpy out of the snowpack and thus no explicit meltwater energy flux is needed.
 
 The sublimation correction arises from the same enthalpy reference. ``Q_\text{top}`` includes the surface latent heat flux which reduces the energy content of the snowpack by ``\rho_w L_{sg} E_\text{subl}``, but the the mass leaving the snowpack departs as ice, whose specific enthalpy relative to liquid water at 0 °C is ``-L_{sl}``. Adding back ``Q_\text{subl} = \rho_w L_{sl} E_\text{subl}`` leaves a net pack loss of ``\rho_w L_{lv} E_\text{subl}`` since ``L_{sg} = L_{sl} + L_{lv}`` by definition.
 
@@ -60,20 +60,47 @@ balance solve. The snow surface sublimation rate is computed by the evapotranspi
 surface tile (see [Evapotranspiration](@ref "Evapotranspiration")).
 
 The snow state is a grid-cell mean, so the fluxes entering its energy tendency must be grid-cell means too.
-With snow cover fraction ``f``, per-snow-area basal conduction ``Q_\text{base}``, per-snow-area top
-conduction ``S``, and per-bare-area ground heat flux ``G`` (all positive upward):
+With snow cover fraction ``f``, per-snow-area basal conduction ``Q_\text{base}``, per-snow-area top flux
+``Q_\text{top}^{sn}``, and per-bare-area ground heat flux ``G^{sf}`` (all positive upward):
 
-- the snowpack receives ``f\,Q_\text{base}`` at its base and loses ``f\,S`` at its top;
-- the soil loses the blended flux ``f\,Q_\text{base} + (1 - f)\,G`` through its top boundary;
-- the skin receives ``G_0 = (1 - f)\,G + f\,S`` and passes it to the atmosphere.
+- the snowpack receives ``f\,Q_\text{base}`` at its base and loses ``f\,Q_\text{top}^{sn}`` at its top;
+- the soil loses the blended flux ``f\,Q_\text{base} + (1 - f)\,G^{sf}`` through its top boundary;
+- the surface receives ``G_0 = (1 - f)\,G^{sf} + f\,Q_\text{top}^{sn}`` and passes it to the atmosphere.
 
 The column (soil plus snow) therefore loses exactly ``G_0`` (plus the sublimation and precipitation enthalpy
-terms of the snow energy tendency), so energy is conserved. In particular, the bare-ground flux ``G``
+terms of the snow energy tendency), so energy is conserved. In particular, the bare-ground flux ``G^{sf}``
 is never applied to the snowpack, which keeps a thin pack from being melted by heat that belongs to the
 snow-free part of the grid cell.
+
+### Surface melt
+
+The top flux ``Q_\text{top}^{sn}`` is the demand of the snow-covered surface tile,
+``Q_\text{top}^{sn} = R_\text{net}^{sn} + H^{sn} + LE^{sn}``, evaluated at its skin temperature ``T_s^{sn}``,
+which is limited to the melting point (see [Skin temperature](@ref "Skin temperature") and
+[Surface energy balance](@ref surface_energy_balance_docs)). It is stored as the grid-cell mean
+`snow_surface_heat_flux` ``= f\,Q_\text{top}^{sn}``. While the snow surface is below the melting point,
+``Q_\text{top}^{sn}`` equals the conduction ``G^{sn} = 2\kappa_\text{snow}(T_\text{snow} - T_s^{sn})/d_\text{snow}``
+through the upper half of the pack. While the limit is active (``T_s^{sn} = 0`` °C), it also carries the
+surface-melt surplus that conduction alone could not, stored as the diagnostic
+`snow_melt_energy_flux` ``= f\,Q_\text{melt}`` with ``Q_\text{melt} = Q_\text{top}^{sn} - G^{sn} \le 0``.
+The snow energy tendency and the [`FreeWater`](@extref FreezeCurves.FreeWater) closure turn this energy into
+liquid water, which the meltwater drainage then removes; the surface melt thus needs no separate mass flux.
+
+When the surplus over the last steps of a melting pack exceeds its remaining latent content, `snow_energy`
+rises above the fully melted reference (zero), the closure clips the snow temperature at 0 °C, and the
+drainage, which carries no enthalpy, leaves the excess in the vanishing pack. The snow cover fraction
+vanishes with the pack, so the excess is no longer exchanged; it amounts to well below 1 % of the latent
+heat of a thin pack melting out under strong forcing (see `test/snow/snow_melt_tests.jl`).
+
+With a [`PrescribedSurfaceEnergyBalance`](@ref), which is not split into tiles, the top flux is the conduction
+``G^{sn}`` at the prescribed skin temperature (see [`compute_snow_top_fluxes!`](@ref)).
 
 ```@docs; canonical = false
 compute_snow_basal_heat_flux
 
 compute_snow_interface_fluxes!
+
+compute_snow_tile_fluxes!
+
+compute_snow_top_fluxes!
 ```

@@ -59,6 +59,12 @@ With a snow component, the snow-free and snow-covered tiles are solved separatel
 temperature (see [`solve_skin_temperature!`](@ref)). The snow-covered skin temperature is limited to the
 melting point, `Tₛˢⁿ = min(T̂ₛˢⁿ, 0 °C)`, where `T̂ₛˢⁿ` is the unconstrained root of its energy balance.
 
+Automatic differentiation differentiates the executed solver iterations, not the implicit function of the root.
+The derivatives therefore approach the implicit derivatives only when the solve iterates from a seed away from
+the root; a solve seeded at its own root (e.g. a repeated solve under unchanged forcing) takes no iteration, and
+its derivative is that at a fixed skin temperature. The melting-point limit has a kink at 0 °C, where the
+one-sided derivative of the active branch is returned.
+
 Properties:
 $FIELDS
 """
@@ -138,18 +144,42 @@ end
 """
     $TYPEDSIGNATURES
 
-With snow, seed the grid-cell `skin_temperature` and the `skin_temperature` of both surface tiles (the
-namespaces `snow_free` and `snow`) with the current `ground_temperature`. The snow tile solve itself limits
-its seed to the melting point (see [`solve_skin_temperature!`](@ref)).
+With snow, seed the skin temperatures of the grid cell and of both surface tiles so that the first tile
+solves start from a physically sensible guess: the grid-cell `skin_temperature` and that of the snow-free
+tile (namespace `snow_free`) from the current `ground_temperature`, and that of the snow-covered tile
+(namespace `snow`) from the snow temperature limited to the melting point, `min(T_snow, 0 °C)` (see
+[`compute_initial_skin_temperature!`](@ref)). The snow component must be initialized first.
 """
-function initialize!(state, grid, ::ImplicitSkinTemperature, ::AbstractSnow)
+function initialize!(state, grid, skinT::ImplicitSkinTemperature, snow::AbstractSnow)
     set!(state.skin_temperature, state.ground_temperature)
     set!(state.snow_free.skin_temperature, state.ground_temperature)
-    set!(state.snow.skin_temperature, state.ground_temperature)
+    out = auxiliary_fields(state, SnowCovered(), skinT)
+    fields = get_fields(state, snow)
+    launch!(grid, XY, initialize_skin_temperature_kernel!, out, fields, SnowCovered(), skinT, snow)
     return nothing
 end
 
 ## Kernel functions
+
+"""
+    $TYPEDSIGNATURES
+
+Store the initial guess of the skin temperature of the snow-covered `tile` in `out.skin_temperature`: the
+snow temperature limited to the melting point, `Tₛˢⁿ = min(T_snow, 0 °C)`.
+"""
+@propagate_inbounds function compute_initial_skin_temperature!(
+        out, i, j, grid, fields,
+        ::SnowCovered,
+        ::ImplicitSkinTemperature{NF},
+        snow::AbstractSnow
+    ) where {NF}
+    # Melting point of the snow surface (°C)
+    T_melt = zero(NF)
+    T_snow = snow_temperature(i, j, grid, fields, snow)
+    Ts = min(T_snow, T_melt)
+    out.skin_temperature[i, j, end] = Ts
+    return nothing
+end
 
 """
     $TYPEDSIGNATURES
@@ -256,6 +286,30 @@ end
 """
     $TYPEDSIGNATURES
 
+Surface-energy-balance residual of the surface `tile` at grid cell `i, j` from the stored state of the tile:
+`Tₛ − Tₛ_implicit`, where `Tₛ` is the stored skin temperature of the tile and `Tₛ_implicit` the
+conduction-side inverse (see [`compute_skin_temperature`](@ref)) for the demand formed from the stored
+radiative and turbulent fluxes of the tile. Unlike [`compute_skin_temperature_residual!`](@ref), the fluxes are
+not recomputed, so this is a diagnostic of a completed solve. On the snow-covered tile, where the solved root
+is limited to the melting point, the residual equals `Q_melt·d_snow/(2κ_snow) ≤ 0` with the surface-melt
+surplus `Q_melt = Q_topˢⁿ − Gˢⁿ` (see [`snow_thermal_interface`](@ref)).
+"""
+@propagate_inbounds function compute_skin_temperature_residual(
+        i, j, grid, fields,
+        tile::AbstractSnowTile,
+        skinT::ImplicitSkinTemperature,
+        seb::AbstractSurfaceEnergyBalance,
+        constants::PhysicalConstants,
+        snow::Optional{AbstractSnow}
+    )
+    Ts_implicit = compute_skin_temperature(i, j, grid, fields, tile, skinT, seb, constants, snow)
+    Ts = fields.skin_temperature[i, j, end]
+    return Ts - Ts_implicit
+end
+
+"""
+    $TYPEDSIGNATURES
+
 Objective function of the skin temperature solve of the surface `tile`: the residual
 [`compute_skin_temperature_residual!`](@ref) targeting the `skin_temperature` field, iterated in Kelvin
 (`offset` is the melting point of water, 273.15 K) while the field stays in °C. Step-bounded solvers such
@@ -324,4 +378,16 @@ saturation humidity switches between ice and liquid water; both branches agree i
     Ts = ifelse(Ts_unconstrained > T_melt, T_melt, Ts_unconstrained)
     out.skin_temperature[i, j, end] = Ts
     return Ts
+end
+
+# Kernels
+
+@kernel inbounds = true function initialize_skin_temperature_kernel!(
+        out, grid, fields,
+        tile::SnowCovered,
+        skinT::ImplicitSkinTemperature,
+        snow::AbstractSnow
+    )
+    i, j = @index(Global, NTuple)
+    compute_initial_skin_temperature!(out, i, j, grid, fields, tile, skinT, snow)
 end

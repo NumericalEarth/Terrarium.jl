@@ -74,7 +74,10 @@ The dry and wet albedos, `dry_ground_albedo` and `wet_ground_albedo`, and the gr
 DiagnosticAlbedo
 ```
 
-With snow, the albedo and emissivity of the snow-free tile ($\alpha^{sf}$, the ground and vegetation blend) and of the snow-covered tile ($\alpha^{sn} = \alpha_{\text{snow}}$) are also stored in the `snow_free` and `snow` tile namespaces, from which the surface energy balance of each tile reads them; the grid-cell `albedo` and `emissivity` keep the blended values above:
+With snow, each grid cell is split into a snow-free and a snow-covered surface tile (see [Surface energy balance](@ref surface_energy_balance_docs)), and the blend above is the area-weighted mean of the tile values,
+$$\alpha = f_{\text{snow}}\, \alpha^{sn} + (1 - f_{\text{snow}})\, \alpha^{sf}, \quad \alpha^{sf} = (1 - f_{\text{veg}}) \alpha_{\text{bg}} + f_{\text{veg}} \alpha_{\text{veg}}, \quad \alpha^{sn} = \alpha_{\text{snow}},$$
+and likewise for the emissivity.
+The albedo and emissivity of the snow-free tile (the ground and vegetation blend) and of the snow-covered tile (the snow values alone) are also stored in the `snow_free` and `snow` tile namespaces, from which the surface energy balance of each tile reads them; the grid-cell `albedo` and `emissivity` keep the blended values, and the grid-cell upwelling shortwave radiation equals $\alpha\, \text{SW}_{\downarrow}$:
 
 ```@docs; canonical = false
 compute_auxiliary!(state, grid, albedo::DiagnosticAlbedo, tile::AbstractSnowTile, vegetation::Optional{AbstractVegetation}, snow::AbstractSnow, soil::Optional{AbstractSoil}, args...)
