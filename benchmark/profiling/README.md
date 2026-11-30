@@ -8,7 +8,7 @@ They were written for the investigation in [`docs/dev/plans/archive/2026-10-17-1
 
 ## Setup
 
-The tools have their own environment, because they need packages (JET, Enzyme, CUDA, and Reactant) that the benchmark environment does not.
+The tools have their own environment, because they need packages (JET, CUDA, and Reactant) that the benchmark environment does not.
 From this directory:
 
 ```
