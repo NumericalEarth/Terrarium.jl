@@ -127,7 +127,9 @@ end
     # StateVariables is mutable and cannot be a kernel argument, so adapt returns a nested NamedTuple
     adapted = adapt(Array, state)
     @test adapted isa NamedTuple
-    @test keys(adapted) == (:prognostic, :tendencies, :auxiliary, :inputs, :namespaces, :timestepper_cache, :clock)
+    @test keys(adapted) == (:prognostic, :tendencies, :auxiliary, :inputs, :namespaces, :clock)
+    # the timestepper cache is deliberately excluded from the adapted state
+    @test !haskey(adapted, :timestepper_cache)
     @test keys(adapted.prognostic) == keys(state.prognostic)
     @test keys(adapted.tendencies) == keys(state.tendencies)
     @test keys(adapted.auxiliary) == keys(state.auxiliary)
