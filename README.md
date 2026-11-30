@@ -27,9 +27,9 @@ Terrarium currently provides several standalone model types:
 
 Models can be instantiated on any valid [Oceananigans grid](https://clima.github.io/OceananigansDocumentation/stable/grids/):
 
-- [`ColumnGrid`](https://numericalearth.github.io/Terrarium.jl/dev/api_index/#Terrarium.ColumnGrid): a special case of Oceananigans [`RectilinearGrid`](https://clima.github.io/OceananigansDocumentation/stable/appendix/library/#Oceananigans.Grids.RectilinearGrid) for 1D column models that are laterally independent. This is the standard grid choice for point simulations at one or more individual sites.
+- [`ColumnGrid`](https://numericalearth.github.io/Terrarium.jl/dev/api_index/#Terrarium.ColumnGrid): a special case of Oceananigans [`RectilinearGrid`](https://clima.github.io/OceananigansDocumentation/stable/appendix/library#Oceananigans.Grids.RectilinearGrid) for 1D column models that are laterally independent. This is the standard grid choice for point simulations at one or more individual sites.
 - [`ColumnRingGrid`](https://numericalearth.github.io/Terrarium.jl/dev/api_index/#Terrarium.ColumnRingGrid): an extension of `RectilinearGrid` defined over a global grid from SpeedyWeather's [`RingGrids`](https://speedyweather.github.io/SpeedyWeatherDocumentation/stable/ringgrids/) package; suitable for global simulations coupled with a [SpeedyWeather](https://github.com/SpeedyWeather/SpeedyWeather.jl) atmosphere or forced by a global, gridded dataset of meteorological data like [ERA5](https://www.ecmwf.int/en/forecasts/dataset/ecmwf-reanalysis-v5).
-- Any native Oceananigans grid such as [`LatitudeLongitudeGrid`](https://clima.github.io/OceananigansDocumentation/stable/appendix/library/#Oceananigans.Grids.LatitudeLongitudeGrid) or [`OrthogonalSphericalShellGrid`](https://clima.github.io/OceananigansDocumentation/stable/appendix/library/#Oceananigans.Grids.OrthogonalSphericalShellGrid); suitable for coupling with [NumericalEarth.jl](https://github.com/NumericalEarth/NumericalEarth.jl) (still WIP).
+- Any native Oceananigans grid such as [`LatitudeLongitudeGrid`](https://clima.github.io/OceananigansDocumentation/stable/appendix/library#Oceananigans.Grids.LatitudeLongitudeGrid) or [`OrthogonalSphericalShellGrid`](https://clima.github.io/OceananigansDocumentation/stable/appendix/library#Oceananigans.Grids.OrthogonalSphericalShellGrid); suitable for coupling with [NumericalEarth.jl](https://github.com/NumericalEarth/NumericalEarth.jl) (still WIP).
 
 ## Installation
 
@@ -83,7 +83,7 @@ We want a land surface (and subsurface) model that is
 - **Fast** enough to run global-scale simulations on a laptop at coarse (100 km) resolutions
 - **Flexible** enough to scale-up to high resolution simulations in HPC environments
 - **Fully GPU-compatible** with the ability to easily switch between running on CPU-based and GPU-based architectures
-- **Fully auto-differentiable** with Enzyme.jl to enable systematic parameter estimation and hybrid modeling with neural differential equations
+- **Fully auto-differentiable** with [Enzyme.jl](https://enzymead.github.io/Enzyme.jl/stable/) to enable systematic parameter estimation and hybrid modeling with neural differential equations
 - **Modular** and **extensible** to allow for rapid prototyping of model components with varying levels of complexity
 - **Interactive** and **user-friendly** to make land surface modeling fun and accessible for a larger audience of researchers and practitioners, as well as students and educators
 - **Open-source** and **community-driven** to foster interdisciplinary collaboration and development
