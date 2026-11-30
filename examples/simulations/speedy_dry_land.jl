@@ -51,7 +51,7 @@ primitive_dry_coupled = Speedy.PrimitiveDryModel(
     time_stepping,
     output,
 )
-Speedy.add!(primitive_dry_coupled.output, Speedy.SoilTemperatureOutput())
+Speedy.add!(primitive_dry_coupled, Speedy.OutputVariables.SoilTemperature())
 
 # Run the coupled simulation
 sim_coupled = Speedy.initialize!(primitive_dry_coupled)
@@ -60,7 +60,7 @@ period = Day(2)
 @time Speedy.run!(sim_coupled, period = period, output = true)
 
 # The Terrarium state lives inside SpeedyWeather's Variables tree
-land_state = sim_coupled.variables.prognostic.land.terrarium
+land_state = sim_coupled.variables.prognostic.land.terrarium.state
 
 # Land variables
 # Soil temperature in the 5th layer from top (~0.54 m)

@@ -23,7 +23,7 @@ spectral_grid = Speedy.SpectralGrid(truncation = 64, architecture = speedy_arch)
 ring_grid = spectral_grid.grid
 
 # Here we declare some plotting helpers that ensure all Fields/arrays are transferred to CPU before attempting to plot:
-plot_land_field(field, z_idx = 1; kwargs...) = heatmap(RingGrids.Field(CPU(), interior(field)[:, :, z_idx], land_grid); kwargs...)
+plot_land_field(field, z_idx = 1; kwargs...) = heatmap(RingGrids.Field(CPU(), interior(field)[:, 1, z_idx], land_grid); kwargs...)
 plot_speedy_field(field; kwargs...) = heatmap(on_architecture(CPU(), field); kwargs...)
 
 lai_asset = ERA5LandLeafAreaIndex(Terrarium.N72)
@@ -133,17 +133,20 @@ primitive_wet_coupled = Speedy.PrimitiveWetModel(
     time_stepping,
     output,
 )
-Speedy.add!(primitive_wet_coupled.output, Speedy.SoilTemperatureOutput())
-Speedy.add!(primitive_wet_coupled.output, Speedy.SnowDepthOutput())
-Speedy.add!(primitive_wet_coupled.output, Speedy.PrecipitationOutput())
-Speedy.add!(primitive_wet_coupled.output, Speedy.SurfaceSensibleHeatFluxOutput())
-Speedy.add!(primitive_wet_coupled.output, Speedy.SurfaceHumidityFluxOutput())
-Speedy.add!(primitive_wet_coupled.output, Speedy.AlbedoOutput())
-Speedy.add!(primitive_wet_coupled.output, Speedy.TerrariumOutput(terrarium_model, :evaporation_ground))
-Speedy.add!(primitive_wet_coupled.output, Speedy.TerrariumOutput(terrarium_model, :evaporation_canopy))
-Speedy.add!(primitive_wet_coupled.output, Speedy.TerrariumOutput(terrarium_model, :transpiration))
-Speedy.add!(primitive_wet_coupled.output, Speedy.TerrariumOutput(terrarium_model, :sublimation))
-Speedy.add!(primitive_wet_coupled.output, Speedy.TerrariumOutput(terrarium_model, :gross_primary_production))
+Speedy.add!(
+    primitive_wet_coupled,
+    Speedy.OutputVariables.SoilTemperature(),
+    Speedy.OutputVariables.SnowDepth(),
+    Speedy.OutputVariables.Precipitation()...,
+    Speedy.OutputVariables.SurfaceSensibleHeatFlux(),
+    Speedy.OutputVariables.SurfaceHumidityFlux(),
+    Speedy.OutputVariables.Albedo(),
+    Speedy.OutputVariables.Terrarium(terrarium_model, :evaporation_ground),
+    Speedy.OutputVariables.Terrarium(terrarium_model, :evaporation_canopy),
+    Speedy.OutputVariables.Terrarium(terrarium_model, :transpiration),
+    Speedy.OutputVariables.Terrarium(terrarium_model, :sublimation),
+    Speedy.OutputVariables.Terrarium(terrarium_model, :gross_primary_production),
+)
 
 # Initialize the coupled simulation
 @info "Initializing coupled simulation"
@@ -153,7 +156,7 @@ sim_coupled = @time Speedy.initialize!(primitive_wet_coupled; time = initial_dat
 @assert Second(primitive_wet_coupled.time_stepping.Δt_millisec) == land.Δt
 
 # The Terrarium state lives inside SpeedyWeather's Variables tree.
-land_state = sim_coupled.variables.prognostic.land.terrarium
+land_state = sim_coupled.variables.prognostic.land.terrarium.state
 Terrarium.checkfinite!(land_state.prognostic)
 
 # Let's quickly check that the soil temperature was correctly initialized.
@@ -187,13 +190,13 @@ swe_fig = plot_land_field(land_state.snow_water_equivalent, title = "Snow water 
 scf_fig = plot_land_field(land_state.snow_cover_fraction, title = "Snow cover fraction", size = (800, 400))
 snowT_fig = plot_land_field(land_state.snow_temperature, title = "Snow temperature", size = (800, 400))
 
-# Atmosphere variables
+# Atmosphere variables (grid humidity and pressure carry a trailing leapfrog time dimension)
 Tair_fig = plot_speedy_field(sim_coupled.variables.parameterizations.surface_air_temperature .- 273.15, title = "Air temperature", size = (800, 400))
 prcp_fig = plot_speedy_field(sim_coupled.variables.parameterizations.rain_rate, title = "Rainfall", size = (800, 400))
-humid_fig = plot_speedy_field(sim_coupled.variables.grid.humidity, title = "Humidity", size = (800, 400))
+humid_fig = plot_speedy_field(sim_coupled.variables.grid.humidity[:, end, 1], title = "Surface humidity", size = (800, 400))
 snow_fig = plot_speedy_field(sim_coupled.variables.parameterizations.snow_rate, title = "Snowfall", size = (800, 400))
-snow_ls_fig = plot_speedy_field(sim_coupled.variables.parameterizations.snow_large_scale, title = "Snowfall", size = (800, 400))
-pres_fig = plot_speedy_field(exp.(sim_coupled.variables.grid.pressure), title = "Surface pressure", size = (800, 400))
+snow_ls_fig = plot_speedy_field(sim_coupled.variables.parameterizations.snow_rate_large_scale, title = "Large-scale snowfall", size = (800, 400))
+pres_fig = plot_speedy_field(exp.(sim_coupled.variables.grid.pressure[:, 1]), title = "Surface pressure", size = (800, 400))
 srad_fig = plot_speedy_field(sim_coupled.variables.parameterizations.surface_shortwave_down, title = "Surface shortwave down", size = (800, 400))
 albd_fig = plot_speedy_field(sim_coupled.variables.parameterizations.albedo, title = "Albedo", size = (800, 400))
 
