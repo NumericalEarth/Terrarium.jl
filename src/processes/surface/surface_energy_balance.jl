@@ -199,14 +199,12 @@ snow-covered tiles, which the tile solves of [`solve_surface_energy_balance!`](@
 @inline function compute_auxiliary!(
         state, grid,
         seb::SurfaceEnergyBalance,
+        soil::Optional{AbstractSoil},
         vegetation::Optional{AbstractVegetation},
         snow::AbstractSnow,
-        soil::Optional{AbstractSoil} = nothing,
         args...
     )
-    compute_auxiliary!(state, grid, seb.albedo, vegetation, snow, soil)
-    compute_auxiliary!(state, grid, seb.albedo, SnowFree(), vegetation, snow, soil)
-    compute_auxiliary!(state, grid, seb.albedo, SnowCovered(), vegetation, snow, soil)
+    compute_auxiliary!(state, grid, seb.albedo, (SnowFree(), SnowCovered()), soil, vegetation, snow)
     return nothing
 end
 

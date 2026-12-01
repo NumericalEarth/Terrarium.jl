@@ -80,7 +80,7 @@ and likewise for the emissivity.
 The albedo and emissivity of the snow-free tile (the ground and vegetation blend) and of the snow-covered tile (the snow values alone) are also stored in the `snow_free` and `snow` tile namespaces, from which the surface energy balance of each tile reads them; the grid-cell `albedo` and `emissivity` keep the blended values, and the grid-cell upwelling shortwave radiation equals $\alpha\, \text{SW}_{\downarrow}$:
 
 ```@docs; canonical = false
-compute_auxiliary!(state, grid, albedo::DiagnosticAlbedo, tile::AbstractSnowTile, vegetation::Optional{AbstractVegetation}, snow::AbstractSnow, soil::Optional{AbstractSoil}, args...)
+compute_auxiliary!(state, grid, albedo::DiagnosticAlbedo, tiles::Tuple{SnowFree, SnowCovered}, soil::Optional{AbstractSoil}, vegetation::Optional{AbstractVegetation}, snow::AbstractSnow, args...)
 ```
 
 ## Methods
