@@ -177,6 +177,10 @@ snow cover alone. A tile marker passed right after `fields` selects the per-tile
 surface kernel function (e.g. [`compute_skin_temperature`](@ref), [`compute_latent_heat_flux`](@ref), or
 [`compute_albedo`](@ref)), whereas the method without a tile marker computes the grid-cell value. The
 marker also names the variable namespace that holds the tile's state, returned by `nameof(tile)`.
+
+!!! note
+    The snow tile markers are a stopgap until full surface tiling (e.g. by land cover, with the snow split
+    applied within each cover tile) is implemented, at which point they are expected to be replaced.
 """
 abstract type AbstractSnowTile end
 

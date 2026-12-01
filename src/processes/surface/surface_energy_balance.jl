@@ -155,15 +155,16 @@ quantities (the atmospheric forcing, `ground_temperature`, the snow state, or th
 conductances) still resolve to the root. This lets the unchanged kernel functions be evaluated per tile.
 
 The returned tuple holds the non-tendency fields of `components` from the root of `state` (except those
-named in `except`), merged with the prognostic and auxiliary fields of the tile namespace. Tile fields
+named in `except`), merged with the auxiliary fields of the tile namespace (tiles declare no prognostic
+variables). Tile fields
 shadow root fields of the same name (e.g. `albedo` or `skin_temperature`), so that kernel functions see the
 tile values of the tile variables and the shared root values of everything else.
 """
 @inline function get_fields(state, tile::AbstractSnowTile, components...; except = (;))
     root_fields = get_fields(state, components...; except)
     tile_state = getproperty(state, nameof(tile))
-    own_fields = merge(getfield(tile_state, :prognostic), getfield(tile_state, :auxiliary))
-    return merge(root_fields, own_fields)
+    tile_fields = getfield(tile_state, :auxiliary)
+    return merge(root_fields, tile_fields)
 end
 
 """

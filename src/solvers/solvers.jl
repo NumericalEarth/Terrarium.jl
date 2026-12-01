@@ -17,7 +17,8 @@ while the `target` field keeps its own units; e.g. `offset = 273.15` iterates a 
 stored in °C in Kelvin. This matters for solvers whose steps are bounded relative to the
 magnitude of the iterate (see [`RootSolver`](@ref)), which cannot move away from an iterate at
 zero. The residual and the root are unaffected. The default `false` is an additive identity
-for any number type.
+for any number type; it is used instead of `0` or `0.0` so that the offset promotes to the number type of the
+target field rather than imposing an `Int` or `Float64`.
 """
 struct ObjectiveFunction{target, F, DF, O}
     "Objective function for the nonlinear solver"
