@@ -113,6 +113,15 @@ function compute_tendencies! end
 variables(::Any) = ()
 
 """
+    variables(obj, args...)
+
+Default implementation of [`variables`](@ref) for an `obj` coupled to other components `args` (e.g. a snow
+component that splits the surface into tiles): the coupling does not change the variables unless a method
+for the specific combination is defined, so this returns `variables(obj)`.
+"""
+variables(obj, args...) = variables(obj)
+
+"""
     variables(obj::AbstractCoupledProcesses)
 
 Default implementation of [`variables`](@ref) for composite [`AbstractCoupledProcesses`](@ref) types

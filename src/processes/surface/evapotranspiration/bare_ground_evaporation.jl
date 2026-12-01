@@ -50,12 +50,10 @@ Total evapotranspiration flux (m/s liquid water) stored in `fields`, i.e. the gr
 
 # Top-level interface methods
 
-variables(evaporation::BareGroundEvaporation) = tuplejoin(
-    conductance_variables(evaporation),
-    (
-        auxiliary(:evaporation_ground, Ground(XY()), units = u"m/s", desc = "Ground evaporation flux in meters liquid water height"),
-        input(:skin_temperature, Surface(XY()), units = u"°C", desc = "Skin temperature of the surface"),
-    ),
+variables(evaporation::BareGroundEvaporation) = (
+    conductance_variables(evaporation)...,
+    auxiliary(:evaporation_ground, Ground(XY()), units = u"m/s", desc = "Ground evaporation flux in meters liquid water height"),
+    input(:skin_temperature, Surface(XY()), units = u"°C", desc = "Skin temperature of the surface"),
 )
 
 """ $TYPEDSIGNATURES """
@@ -100,6 +98,32 @@ function compute_auxiliary!(
     out = auxiliary_fields(state, tile, evaporation)
     fields = get_fields(state, tile, evaporation, atmos, soil; except = out)
     launch!(grid, XY, compute_auxiliary_kernel!, out, fields, evaporation, constants, atmos, soil)
+    return nothing
+end
+
+"""
+    $TYPEDSIGNATURES
+
+Compute the sublimation of the snow-covered surface `tile` for bare ground: the vapor conductance
+`sublimation_conductance` and the `sublimation` rate per unit snow-covered area are stored in the `snow`
+namespace (see [`auxiliary_fields`](@ref), [`compute_sublimation_conductance!`](@ref), and
+[`compute_sublimation!`](@ref)), the rate evaluated at the skin temperature of the tile (see
+[`get_fields`](@ref)). The snow surface is saturated, so the sublimation does not depend on the ground
+resistance of the scheme nor on the `soil`; the tiled surface energy balance recomputes the rate at the solved
+skin temperature of the tile.
+"""
+function compute_auxiliary!(
+        state, grid,
+        tile::SnowCovered,
+        evaporation::BareGroundEvaporation,
+        ::NoCanopyInterception,
+        constants::PhysicalConstants,
+        atmos::AbstractAtmosphere,
+        soil::Optional{AbstractSoil} = nothing
+    )
+    out = auxiliary_fields(state, tile, evaporation)
+    fields = get_fields(state, tile, evaporation, atmos; except = out)
+    launch!(grid, XY, compute_sublimation_kernel!, out, fields, constants, atmos)
     return nothing
 end
 

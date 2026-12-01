@@ -74,16 +74,14 @@ end
 
 # Top-level interface methods
 
-variables(evapotranspiration::PALADYNCanopyEvapotranspiration{NF}) where {NF} = tuplejoin(
-    conductance_variables(evapotranspiration),
-    (
-        # Partitioned humidity fluxes (skin-driven terms refreshed from the converged skin temperature by the finalize pass)
-        auxiliary(:evaporation_canopy, Canopy(XY()); desc = "Canopy evaporation flux in meters liquid water height", units = u"m/s"),
-        auxiliary(:evaporation_ground, Ground(XY()), units = u"m/s", desc = "Ground evaporation flux in meters liquid water height"),
-        auxiliary(:transpiration, Canopy(XY()), units = u"m/s", desc = "Transpiration evaporation flux in meters liquid water height"),
-        input(:skin_temperature, Surface(XY()); units = u"°C", desc = "Skin temperature"),
-        input(:ground_temperature, Ground(Top(z = Center())); default = NF(1), units = u"°C", desc = "Ground surface temperature"),
-    ),
+variables(evapotranspiration::PALADYNCanopyEvapotranspiration{NF}) where {NF} = (
+    conductance_variables(evapotranspiration)...,
+    # Partitioned humidity fluxes (skin-driven terms refreshed from the converged skin temperature by the finalize pass)
+    auxiliary(:evaporation_canopy, Canopy(XY()); desc = "Canopy evaporation flux in meters liquid water height", units = u"m/s"),
+    auxiliary(:evaporation_ground, Ground(XY()), units = u"m/s", desc = "Ground evaporation flux in meters liquid water height"),
+    auxiliary(:transpiration, Canopy(XY()), units = u"m/s", desc = "Transpiration evaporation flux in meters liquid water height"),
+    input(:skin_temperature, Surface(XY()); units = u"°C", desc = "Skin temperature"),
+    input(:ground_temperature, Ground(Top(z = Center())); default = NF(1), units = u"°C", desc = "Ground surface temperature"),
 )
 
 """ $TYPEDSIGNATURES """
@@ -171,6 +169,33 @@ function compute_auxiliary!(
     out = auxiliary_fields(state, tile, evapotranspiration)
     fields = get_fields(state, tile, evapotranspiration, interception, atmos, soil, vegetation; except = out)
     launch!(grid, XY, compute_auxiliary_kernel!, out, fields, evapotranspiration, interception, constants, atmos, soil, vegetation)
+    return nothing
+end
+
+"""
+    $TYPEDSIGNATURES
+
+Compute the sublimation of the snow-covered surface `tile` for the canopy evapotranspiration scheme: the vapor
+conductance `sublimation_conductance` and the `sublimation` rate per unit snow-covered area are stored in the
+`snow` namespace (see [`auxiliary_fields`](@ref), [`compute_sublimation_conductance!`](@ref), and
+[`compute_sublimation!`](@ref)), the rate evaluated at the skin temperature of the tile (see
+[`get_fields`](@ref)). Snow is assumed to bury the vegetation and the snow surface is saturated, so the
+sublimation does not (yet) depend on the canopy, the `soil`, or the `vegetation`; the tiled surface energy
+balance recomputes the rate at the solved skin temperature of the tile.
+"""
+function compute_auxiliary!(
+        state, grid,
+        tile::SnowCovered,
+        evapotranspiration::PALADYNCanopyEvapotranspiration,
+        interception::AbstractCanopyInterception,
+        constants::PhysicalConstants,
+        atmos::AbstractAtmosphere,
+        soil::AbstractSoil,
+        vegetation::AbstractVegetation
+    )
+    out = auxiliary_fields(state, tile, evapotranspiration)
+    fields = get_fields(state, tile, evapotranspiration, atmos; except = out)
+    launch!(grid, XY, compute_sublimation_kernel!, out, fields, constants, atmos)
     return nothing
 end
 

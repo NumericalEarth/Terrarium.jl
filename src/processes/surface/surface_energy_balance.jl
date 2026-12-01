@@ -103,9 +103,6 @@ variables(seb::SurfaceEnergyBalance) = tuplejoin(
     variables(seb.ground_heat_flux)
 )
 
-# Without snow, the surface is not split into tiles.
-variables(seb::AbstractSurfaceEnergyBalance, ::Nothing) = variables(seb)
-
 """
     $TYPEDSIGNATURES
 
@@ -331,11 +328,13 @@ evapotranspiration_out(state, hydrology::AbstractSurfaceHydrology) = merge(
 """
     $TYPEDSIGNATURES
 
-Output fields of the snow-covered tile solve that belong to the surface `hydrology`: the per-area
-`sublimation` of the tile (`snow => sublimation`), or none without surface hydrology.
+Output fields of the snow-covered `tile` that belong to the surface `hydrology`: those of its
+evapotranspiration scheme on the tile, i.e. the per-area sublimation and its conductance (see the method
+for an [`AbstractEvapotranspiration`](@ref)), or none without surface hydrology.
 """
-evapotranspiration_out(state, ::SnowCovered, ::Nothing) = (;)
-evapotranspiration_out(state, tile::SnowCovered, ::AbstractSurfaceHydrology) = (; sublimation = getproperty(state, nameof(tile)).sublimation)
+@inline auxiliary_fields(state, tile::SnowCovered, hydrology::AbstractSurfaceHydrology) =
+    auxiliary_fields(state, tile, get_evapotranspiration(hydrology))
+@inline auxiliary_fields(state, ::SnowCovered, ::Nothing) = (;)
 
 """
     $TYPEDSIGNATURES
@@ -367,15 +366,14 @@ end
     $TYPEDSIGNATURES
 
 Launch the aggregation of the evapotranspiration of the surface tiles into the grid-cell (root) fields (see
-[`compute_aggregated_evapotranspiration!`](@ref)); a no-op without surface hydrology.
+[`compute_grid_evapotranspiration!`](@ref)); a no-op without surface hydrology.
 """
 aggregate_evapotranspiration!(state, grid, ::Nothing, snow::AbstractSnow) = nothing
 function aggregate_evapotranspiration!(state, grid, hydrology::AbstractSurfaceHydrology, snow::AbstractSnow)
-    evtr = get_evapotranspiration(hydrology)
     out = evapotranspiration_out(state, hydrology)
     # The root fields with the tile namespaces `snow_free` and `snow` as nested tuples
     fields = get_fields(state, tuplejoin(variables(hydrology, snow), variables(snow)))
-    launch!(grid, XY, aggregate_evapotranspiration_kernel!, out, fields, evtr, snow)
+    launch!(grid, XY, aggregate_evapotranspiration_kernel!, out, fields, hydrology, snow)
     return nothing
 end
 
