@@ -176,8 +176,8 @@ end
         # demands of the two tiles, each from its own stored fluxes
         G₀_sf = state.snow_free.surface_net_radiation[1, 1] + state.snow_free.sensible_heat_flux[1, 1] + state.snow_free.latent_heat_flux[1, 1]
         G₀_sn = state.snow.surface_net_radiation[1, 1] + state.snow.sensible_heat_flux[1, 1] + state.snow.latent_heat_flux[1, 1]
-        Tg, κg, Δzg = Terrarium.ground_thermal_interface(1, 1, grid, state, skinT)
-        Tsnow, κsnow, dsnow = Terrarium.snow_thermal_interface(1, 1, grid, state, snow, constants)
+        Tg, κg, Δzg = Terrarium.thermal_interface(1, 1, grid, state, SnowFree(), skinT)
+        Tsnow, κsnow, dsnow = Terrarium.thermal_interface(1, 1, grid, state, SnowCovered(), skinT, constants, snow)
         @test Tsnow ≈ state.snow_temperature[1, 1, 1]
         Ts_sf = Terrarium.compute_skin_temperature(1, 1, grid, fields_sf, SnowFree(), skinT, seb, constants, snow)
         Ts_sn = Terrarium.compute_skin_temperature(1, 1, grid, fields_sn, SnowCovered(), skinT, seb, constants, snow)

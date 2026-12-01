@@ -38,7 +38,7 @@ and on the snow-covered surface, the flux between the skin and the top of the sn
 ```math
 G^{sn}(T_s) = \frac{2 \kappa_{\text{snow}}}{d_{\text{snow}}} (T_{\text{snow}} - T_s), \qquad T_s^{sn\star} = T_{\text{snow}} - \frac{G_0\, d_{\text{snow}}}{2 \kappa_{\text{snow}}}
 ```
-These two inverses are computed by the methods of [`compute_skin_temperature`](@ref) for the [`SnowFree`](@ref) and [`SnowCovered`](@ref) markers. Without snow, $T_s^\star = T_s^{sf\star}$.
+These two inverses are computed by the method of [`compute_skin_temperature`](@ref) for a surface tile marker ([`SnowFree`](@ref) or [`SnowCovered`](@ref)), from the conduction target of the tile returned by [`thermal_interface`](@ref). Without snow, $T_s^\star = T_s^{sf\star}$.
 
 With a snow component, each tile is solved separately for its own skin temperature: the snow-free tile for $T_s^{sf}$ with the ground conduction and the evapotranspiration latent flux, and the snow-covered tile for $T_s^{sn}$ with the snow conduction and the sublimation latent flux (see [Surface energy balance](@ref surface_energy_balance_docs) for the tile namespaces and the aggregation). The snow-covered skin temperature is limited to the melting point,
 ```math
@@ -47,16 +47,16 @@ T_s^{sn} = \min(\hat{T}_s^{sn}, 0\,°\text{C}),
 where $\hat{T}_s^{sn}$ is the unconstrained root of the snow tile's energy balance.
 The energy delivered to the top of the snowpack is the demand of the snow tile at the limited temperature,
 ```math
-Q_{\text{top}}^{sn} = R_{\text{net}}^{sn}(T_s^{sn}) + H^{sn}(T_s^{sn}) + LE^{sn}(T_s^{sn}),
+Q_{\text{top}} = R_{\text{net}}^{sn}(T_s^{sn}) + H^{sn}(T_s^{sn}) + LE^{sn}(T_s^{sn}),
 ```
 which equals the snow conduction $G^{sn}(T_s^{sn})$ whenever the limit is inactive (that is the root condition).
-When the limit is active, the energy delivered by the atmosphere to the snow tile at $T_s^{sn} = 0\,°\text{C}$, $-Q_{\text{top}}^{sn}$, exceeds the energy that conduction alone carries into the pack, $-G^{sn}(T_s^{sn})$, and the surplus
+When the limit is active, the energy delivered by the atmosphere to the snow tile at $T_s^{sn} = 0\,°\text{C}$, $-Q_{\text{top}}$, exceeds the energy that conduction alone carries into the pack, $-G^{sn}(T_s^{sn})$, and the surplus
 ```math
-Q_{\text{melt}} = Q_{\text{top}}^{sn} - G^{sn}(T_s^{sn}) \le 0
+Q_{\text{melt}} = Q_{\text{top}} - G^{sn}(T_s^{sn}) \le 0
 ```
-melts snow at the surface: the snowpack receives $f_{\text{snow}}\, Q_{\text{top}}^{sn}$ through its top (see [Snow energy balance](@ref)), so the atmosphere sees exactly the fluxes whose sum enters the snowpack.
+melts snow at the surface: the snowpack receives $f_{\text{snow}}\, Q_{\text{top}}$ through its top (see [Snow energy balance](@ref)), so the atmosphere sees exactly the fluxes whose sum enters the snowpack.
 This follows the solve, clamp, and recompute sequence of Noah-MP [niuCommunityNoahLand2011](@cite), which resets a snow-covered ground temperature above freezing to the freezing point and recomputes the fluxes there; JULES [bestJointUKLand2011](@cite) likewise resets a snow tile above the melting point to the melting point and turns the excess energy into melt.
-The solve iterates in Kelvin (see [`skin_temperature_objective`](@ref)), so that it can leave a seed at exactly 0 °C, where the skin temperature of a melting snow tile sits.
+The solve iterates in Kelvin (see [`solve_skin_temperature!`](@ref)), so that it can leave a seed at exactly 0 °C, where the skin temperature of a melting snow tile sits: step-bounded solvers such as the default [`RootSolver`](@ref) limit their Newton steps to $20\,(|x| + \sqrt{\epsilon})$ about the iterate $x$.
 The residual of the snow tile has a kink in its derivative at 0 °C, where the saturation humidity switches between ice and liquid water, and the limit itself is not differentiable at the melting point; automatic differentiation returns the one-sided derivative of the active branch.
 More generally, automatic differentiation differentiates the executed Newton iterations rather than the implicit function of the root, so the derivatives approach the implicit derivatives only when the solve iterates from a seed away from the root; a solve seeded at its own root takes no iteration and yields the derivative at a fixed skin temperature.
 
@@ -100,8 +100,7 @@ initialize!(state, grid, ::ImplicitSkinTemperature, ::AbstractSnow)
 
 ```@docs; canonical = false
 skin_temperature(i, j, grid, fields, ::AbstractSkinTemperature)
-ground_thermal_interface
-snow_thermal_interface
+thermal_interface
 default_skin_temperature_solver
 ```
 
@@ -109,12 +108,10 @@ default_skin_temperature_solver
 
 ```@docs; canonical = false
 compute_skin_temperature(i, j, grid, fields, skinT::ImplicitSkinTemperature, seb::AbstractSurfaceEnergyBalance, constants::PhysicalConstants, args...)
-compute_skin_temperature(i, j, grid, fields, ::SnowFree, skinT::ImplicitSkinTemperature{NF}, seb::AbstractSurfaceEnergyBalance, constants::PhysicalConstants, snow::Optional{AbstractSnow}) where {NF}
-compute_skin_temperature(i, j, grid, fields, ::SnowCovered, skinT::ImplicitSkinTemperature{NF}, seb::AbstractSurfaceEnergyBalance, constants::PhysicalConstants, snow::AbstractSnow) where {NF}
+compute_skin_temperature(i, j, grid, fields, tile::AbstractSnowTile, skinT::ImplicitSkinTemperature, seb::AbstractSurfaceEnergyBalance, constants::PhysicalConstants, args...)
 compute_skin_temperature_residual!
 compute_skin_temperature_residual
 compute_initial_skin_temperature!
-skin_temperature_objective
 solve_skin_temperature!(out, i, j, grid, fields, tile::SnowFree, skinT::ImplicitSkinTemperature, seb::AbstractSurfaceEnergyBalance, constants::PhysicalConstants, args...)
 solve_skin_temperature!(out, i, j, grid, fields, tile::SnowCovered, skinT::ImplicitSkinTemperature{NF}, seb::AbstractSurfaceEnergyBalance, constants::PhysicalConstants, args...) where {NF}
 ```

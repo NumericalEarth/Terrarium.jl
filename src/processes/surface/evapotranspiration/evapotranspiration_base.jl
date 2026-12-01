@@ -86,7 +86,7 @@ function compute_auxiliary!(
 end
 function compute_auxiliary!(
         state, grid,
-        tile::SnowFree,
+        tile::AbstractSnowTile,
         evaporation::AbstractEvapotranspiration,
         interception::NoCanopyInterception,
         constants::PhysicalConstants,

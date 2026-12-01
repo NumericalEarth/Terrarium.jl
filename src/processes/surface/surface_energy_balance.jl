@@ -686,7 +686,8 @@ conductive flux `snow_surface_heat_flux = f·Gˢⁿ` at the prescribed grid-cell
         constants::PhysicalConstants
     )
     f = snow_cover_fraction(i, j, grid, fields, snow)
-    G_snow = compute_snow_surface_heat_flux(i, j, grid, fields, snow, constants)
+    skinT = get_skin_temperature(seb)
+    G_snow = compute_snow_surface_heat_flux(i, j, grid, fields, snow, skinT, constants)
     # Grid-cell mean f·Gˢⁿ
     G_snow_mean = f * G_snow
     out.snow_surface_heat_flux[i, j, end] = G_snow_mean

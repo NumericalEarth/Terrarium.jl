@@ -143,76 +143,57 @@ end
 """
     $TYPEDSIGNATURES
 
-Compute the conductive ground heat flux from the current `skin_temperature` and `ground_temperature`.
-"""
-@propagate_inbounds function compute_ground_heat_flux(
-        i, j, grid, fields,
-        ::DiagnosedGroundHeatFlux,
-        skinT::ImplicitSkinTemperature,
-        ::AbstractSurfaceEnergyBalance
-    )
-    Tg, κg, Δzg = ground_thermal_interface(i, j, grid, fields, skinT)
-    Ts = fields.skin_temperature[i, j, end]
-    return 2 * κg * (Tg - Ts) / Δzg
-end
-
-"""
-    $TYPEDSIGNATURES
-
-Conductive heat flux below the skin of the snow-free tile ([`SnowFree`](@ref)), i.e. the ground heat flux
-`Gˢᶠ` of the grid cell without snow (see the methods of [`compute_ground_heat_flux`](@ref) without a tile
-marker); `constants` and `snow` are not used.
+Compute the conductive ground heat flux of the grid cell without snow from the current `skin_temperature` and
+`ground_temperature`, i.e. that of the snow-free tile (see the method for an [`AbstractSnowTile`](@ref)).
 """
 @propagate_inbounds compute_ground_heat_flux(
     i, j, grid, fields,
-    ::SnowFree,
     ghf::DiagnosedGroundHeatFlux,
-    skinT::AbstractSkinTemperature,
-    seb::AbstractSurfaceEnergyBalance,
-    constants::PhysicalConstants,
-    snow::Optional{AbstractSnow} = nothing
-) = compute_ground_heat_flux(i, j, grid, fields, ghf, skinT, seb)
+    skinT::ImplicitSkinTemperature,
+    seb::AbstractSurfaceEnergyBalance
+) = compute_ground_heat_flux(i, j, grid, fields, SnowFree(), ghf, skinT, seb)
 
 """
     $TYPEDSIGNATURES
 
-Conductive heat flux below the skin of the snow-covered tile ([`SnowCovered`](@ref)), i.e. the snow-top
-conductive flux from the snowpack into the skin (positive upward),
+Conductive heat flux below the skin of the surface `tile` (positive upward),
 
-    Gˢⁿ = 2κ_snow·(T_snow − Tₛˢⁿ)/d_snow
+    G = 2κ·(T − Tₛ)/d
 
-evaluated at the current `skin_temperature` of the tile, where `T_snow`, `κ_snow`, and `d_snow` are the snow
-conduction target (see [`snow_thermal_interface`](@ref)). This is a per-unit-snow-area flux, stored in the
-`ground_heat_flux` of the snow-covered tile.
+evaluated at the current `skin_temperature` `Tₛ` of the tile, where `T`, `κ`, and `d` are the conduction
+target of the tile (see [`thermal_interface`](@ref)). On the snow-free tile ([`SnowFree`](@ref)), this is the
+ground heat flux `Gˢᶠ` into the uppermost ground layer, also that of the grid cell without snow. On the
+snow-covered tile ([`SnowCovered`](@ref)), it is the snow-top conductive flux `Gˢⁿ` from the snowpack into the
+skin per unit snow-covered area, which requires `constants` and the snow component in `args`. The flux is
+stored in the `ground_heat_flux` of the tile.
 """
 @propagate_inbounds function compute_ground_heat_flux(
         i, j, grid, fields,
-        ::SnowCovered,
+        tile::AbstractSnowTile,
         ::DiagnosedGroundHeatFlux,
         skinT::ImplicitSkinTemperature,
         ::AbstractSurfaceEnergyBalance,
-        constants::PhysicalConstants,
-        snow::AbstractSnow
+        args...
     )
-    T_snow, κ_snow, d_snow = snow_thermal_interface(i, j, grid, fields, snow, constants)
-    Ts = fields.skin_temperature[i, j, end]
-    return 2 * κ_snow * (T_snow - Ts) / d_snow
+    T, κ, d = thermal_interface(i, j, grid, fields, tile, skinT, args...)
+    Tₛ = fields.skin_temperature[i, j, end]
+    G = 2 * κ * (T - Tₛ) / d
+    return G
 end
 
 """
     $TYPEDSIGNATURES
 
-For `PrescribedSkinTemperature`, the heat flux below the skin of the snow-covered tile is the demand of the
+For `PrescribedSkinTemperature`, the heat flux below the skin of either surface `tile` is the demand of the
 tile, `G₀ = R_net + H + LE`, as for the grid cell without snow.
 """
 @propagate_inbounds compute_ground_heat_flux(
     i, j, grid, fields,
-    ::SnowCovered,
+    ::AbstractSnowTile,
     ghf::DiagnosedGroundHeatFlux,
     skinT::PrescribedSkinTemperature,
     seb::AbstractSurfaceEnergyBalance,
-    constants::PhysicalConstants,
-    snow::AbstractSnow
+    args...
 ) = compute_ground_heat_flux(i, j, grid, fields, ghf, skinT, seb)
 
 """
@@ -229,7 +210,7 @@ the auxiliary output field `out` of the tile.
         skinT::AbstractSkinTemperature,
         seb::AbstractSurfaceEnergyBalance,
         constants::PhysicalConstants,
-        snow::Optional{AbstractSnow} = nothing
+        snow::Optional{AbstractSnow}
     )
     out.ground_heat_flux[i, j, end] = compute_ground_heat_flux(i, j, grid, fields, tile, ghf, skinT, seb, constants, snow)
     return nothing

@@ -86,7 +86,7 @@ function test_skin_temperature_solve!(
     tiled = has_surface_tiles(state)
     # fields of the snow-free tile (or of the grid cell without snow)
     fields = tiled ? get_fields(state, SnowFree(), seb, model.atmosphere, snow) : state
-    Tg, κg, Δzg = Terrarium.ground_thermal_interface(1, 1, grid, fields, skinT)
+    Tg, κg, Δzg = Terrarium.thermal_interface(1, 1, grid, fields, SnowFree(), skinT)
     Ts_sf = fields.skin_temperature[1, 1]
     G = fields.ground_heat_flux[1, 1]
     G_gradient = 2 * κg * (Tg - Ts_sf) / Δzg

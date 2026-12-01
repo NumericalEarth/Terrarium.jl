@@ -46,11 +46,10 @@ Scheme for an implicit skin temperature `Tₛ` satisfying the surface energy bal
 where `R_net` is the net radiation budget, `H` is the sensible heat flux, `LE` is the latent heat flux,
 and `G` is the conductive heat flux from the skin into the medium below it (all positive upward). On the
 snow-free surface (superscript `sf`), `G = Gˢᶠ = 2κₛ(T_g − Tₛ)/Δz_g` conducts into the uppermost ground
-layer of temperature `T_g` and thickness `Δz_g` (see [`ground_thermal_interface`](@ref)), and `LE` is the
-evaporation and transpiration latent flux. On the snow-covered surface (superscript `sn`),
-`G = Gˢⁿ = 2κ_snow(T_snow − Tₛ)/d_snow` conducts through half the bulk snow depth `d_snow` into the
-snowpack of temperature `T_snow` (see [`snow_thermal_interface`](@ref)), and `LE` is the sublimation
-latent flux.
+layer of temperature `T_g` and thickness `Δz_g`, and `LE` is the evaporation and transpiration latent flux.
+On the snow-covered surface (superscript `sn`), `G = Gˢⁿ = 2κ_snow(T_snow − Tₛ)/d_snow` conducts through half
+the bulk snow depth `d_snow` into the snowpack of temperature `T_snow`, and `LE` is the sublimation latent
+flux (see the methods of [`thermal_interface`](@ref) for [`SnowFree`](@ref) and [`SnowCovered`](@ref)).
 
 The skin temperature is found as the root of `Tₛ − Tₛ*(Tₛ)`, where `Tₛ*` inverts the (linear)
 conduction relation for the demanded flux `G₀ = R_net + H + LE` (see [`compute_skin_temperature`](@ref)).
@@ -92,35 +91,42 @@ end
 """
     $TYPEDSIGNATURES
 
-Return the conduction target `(Tg, κ, Δz)` for the snow-free ground: the uppermost ground layer's
-`ground_temperature`, the assumed surface conductivity `κₛ`, and the top ground cell thickness. This is
-the conduction target of the snow-free surface, used both when there is no snow and for the snow-free
-tile when there is.
+Return the conduction target `(T, κ, d)` below the skin of the snow-free `tile`, i.e. of the snow-free ground:
+the `ground_temperature` `T_g` of the uppermost ground layer, the assumed surface conductivity `κₛ`, and the
+thickness `Δz_g` of the uppermost ground layer, through whose upper half the skin conducts. This is the
+conduction target of the grid cell without snow and of the snow-free tile with snow; the trailing arguments
+(`constants` and `snow`) are not used.
 """
-@propagate_inbounds function ground_thermal_interface(i, j, grid, fields, skinT::ImplicitSkinTemperature)
+@propagate_inbounds function thermal_interface(i, j, grid, fields, ::SnowFree, skinT::ImplicitSkinTemperature, args...)
     ground_grid = ground_domain(grid)
-    Δz₁ = Δzᵃᵃᶜ(i, j, ground_grid.Nz, ground_grid)
-    Tg = fields.ground_temperature[i, j]
-    return (Tg, skinT.κₛ, Δz₁)
+    Δz_g = Δzᵃᵃᶜ(i, j, ground_grid.Nz, ground_grid)
+    T_g = fields.ground_temperature[i, j]
+    κ_g = skinT.κₛ
+    return (T_g, κ_g, Δz_g)
 end
 
 """
     $TYPEDSIGNATURES
 
-Return the conduction target `(Tsnow, κsnow, dsnow)` for the snow-covered surface: the snow's own
-(bulk) temperature, its thermal conductivity recovered from the density scheme, and its depth floored at
-[`min_snow_conduction_thickness`](@ref). Without snow (`snow === nothing`), returns placeholders with
-`κsnow = 0` such that the snow conductive heat flux reduces to zero.
+Return the conduction target `(T, κ, d)` below the skin of the snow-covered `tile`, i.e. of the snowpack: the
+(bulk) snow temperature `T_snow`, the snow thermal conductivity `κ_snow` recovered from the density scheme,
+and the snow depth `d_snow` floored at [`min_snow_conduction_thickness`](@ref), half of which the skin conducts
+through. It does not depend on the skin temperature scheme `skinT`.
 """
-@propagate_inbounds function snow_thermal_interface(i, j, grid, fields, snow::AbstractSnow, constants::PhysicalConstants)
+@propagate_inbounds function thermal_interface(
+        i, j, grid, fields,
+        ::SnowCovered,
+        ::AbstractSkinTemperature,
+        constants::PhysicalConstants,
+        snow::AbstractSnow
+    )
     ρ_snow = compute_snow_density(i, j, grid, fields, snow.density)
     κ_snow = compute_thermal_conductivity(snow, constants.material, ρ_snow)
     T_snow = snow_temperature(i, j, grid, fields, snow)
-    d_snow = max(snow_depth(i, j, grid, fields, snow), min_snow_conduction_thickness(i, j, grid, fields, snow))
+    d_min = min_snow_conduction_thickness(i, j, grid, fields, snow)
+    d_snow = max(snow_depth(i, j, grid, fields, snow), d_min)
     return (T_snow, κ_snow, d_snow)
 end
-# Fallback for case where snow == nothing
-@propagate_inbounds snow_thermal_interface(i, j, grid, fields, ::Nothing, constants::PhysicalConstants) = (zero(eltype(grid)), zero(eltype(grid)), one(eltype(grid)))
 
 ## Top-level interface methods
 
@@ -184,54 +190,30 @@ end
 """
     $TYPEDSIGNATURES
 
-Invert the (linear) ground conduction relation of the snow-free tile for the implicit skin temperature
-`Tₛˢᶠ` given the atmosphere-side demanded flux `G₀` (see [`compute_ground_heat_flux_demand`](@ref)),
+Invert the (linear) conduction relation of the surface `tile` for the implicit skin temperature `Tₛ` given
+the atmosphere-side demanded flux `G₀` (see [`compute_ground_heat_flux_demand`](@ref)),
 
-    Tₛˢᶠ = T_g − G₀·Δz_g/(2κₛ)
+    Tₛ = T − G₀·d/(2κ)
 
-where `T_g`, `κₛ`, and `Δz_g` are the ground conduction target (see [`ground_thermal_interface`](@ref)).
-This is the method for the snow-free tile ([`SnowFree`](@ref)), which is also the whole grid cell in
-configurations without snow; `constants` and `snow` are not used.
+where `T`, `κ`, and `d` are the conduction target of the tile (see [`thermal_interface`](@ref)): the
+uppermost ground layer on the snow-free tile ([`SnowFree`](@ref)), which is also the whole grid cell in
+configurations without snow, and the snowpack on the snow-covered tile ([`SnowCovered`](@ref)), which requires
+a snow component (`snow`, following `constants` in `args`). The inverse does not depend on the snow-covered
+area fraction.
 """
 @propagate_inbounds function compute_skin_temperature(
         i, j, grid, fields,
-        ::SnowFree,
-        skinT::ImplicitSkinTemperature{NF},
+        tile::AbstractSnowTile,
+        skinT::ImplicitSkinTemperature,
         seb::AbstractSurfaceEnergyBalance,
         constants::PhysicalConstants,
-        snow::Optional{AbstractSnow} = nothing
-    ) where {NF}
-    G₀ = compute_ground_heat_flux_demand(i, j, grid, fields, get_ground_heat_flux(seb), seb)
-    Tg, κg, Δzg = ground_thermal_interface(i, j, grid, fields, skinT)
-    Ts = Tg - G₀ * Δzg / (2 * κg)
-    return Ts
-end
-
-"""
-    $TYPEDSIGNATURES
-
-Invert the (linear) snow conduction relation of the snow-covered tile for the implicit skin temperature
-`Tₛˢⁿ` given the atmosphere-side demanded flux `G₀` (see [`compute_ground_heat_flux_demand`](@ref)),
-
-    Tₛˢⁿ = T_snow − G₀·d_snow/(2κ_snow)
-
-where `T_snow`, `κ_snow`, and `d_snow` are the snow conduction target (see
-[`snow_thermal_interface`](@ref)). This is the method for the snow-covered tile ([`SnowCovered`](@ref)); it does not depend on the
-snow-covered area fraction. It requires an actual snow component, since the `nothing` placeholder of
-[`snow_thermal_interface`](@ref) has zero conductivity.
-"""
-@propagate_inbounds function compute_skin_temperature(
-        i, j, grid, fields,
-        ::SnowCovered,
-        skinT::ImplicitSkinTemperature{NF},
-        seb::AbstractSurfaceEnergyBalance,
-        constants::PhysicalConstants,
-        snow::AbstractSnow
-    ) where {NF}
-    G₀ = compute_ground_heat_flux_demand(i, j, grid, fields, get_ground_heat_flux(seb), seb)
-    Tsnow, κsnow, dsnow = snow_thermal_interface(i, j, grid, fields, snow, constants)
-    Ts = Tsnow - G₀ * dsnow / (2 * κsnow)
-    return Ts
+        args...
+    )
+    ghf = get_ground_heat_flux(seb)
+    G₀ = compute_ground_heat_flux_demand(i, j, grid, fields, ghf, seb)
+    T, κ, d = thermal_interface(i, j, grid, fields, tile, skinT, constants, args...)
+    Tₛ = T - G₀ * d / (2 * κ)
+    return Tₛ
 end
 
 """
@@ -310,23 +292,11 @@ end
 """
     $TYPEDSIGNATURES
 
-Objective function of the skin temperature solve of the surface `tile`: the residual
-[`compute_skin_temperature_residual!`](@ref) targeting the `skin_temperature` field, iterated in Kelvin
-(`offset` is the melting point of water, 273.15 K) while the field stays in °C. Step-bounded solvers such
-as the default [`RootSolver`](@ref), whose Newton steps are limited to `20·(|x| + √eps)` about the iterate
-`x`, could otherwise not move away from a skin temperature at exactly 0 °C, where a melting snow surface
-sits; in Kelvin, the iterate is never near zero.
-"""
-@inline skin_temperature_objective(constants::PhysicalConstants) =
-    ObjectiveFunction(compute_skin_temperature_residual!, :skin_temperature; offset = constants.thermodynamics.temperature_water_freeze)
-
-"""
-    $TYPEDSIGNATURES
-
 Run a full nonlinear solve to determine the `skin_temperature` of the snow-free `tile` (or of the grid cell
 without snow) at grid cell `i, j` that solves its surface energy balance (see
-[`compute_skin_temperature_residual!`](@ref) and [`skin_temperature_objective`](@ref)). The solve starts
-from the current value of the `skin_temperature` field, i.e. the solution of the previous time step.
+[`compute_skin_temperature_residual!`](@ref)). The solve starts from the current value of the
+`skin_temperature` field, i.e. the solution of the previous time step, and iterates in Kelvin while the field
+stays in °C.
 """
 @propagate_inbounds function solve_skin_temperature!(
         out, i, j, grid, fields,
@@ -336,7 +306,12 @@ from the current value of the `skin_temperature` field, i.e. the solution of the
         constants::PhysicalConstants,
         args...
     )
-    objective = skin_temperature_objective(constants)
+    # Iterate in Kelvin (offset by the melting point of water) while the field stays in °C: step-bounded
+    # solvers such as the default `RootSolver`, whose Newton steps are limited to 20·(|x| + √eps) about the
+    # iterate x, could otherwise not move away from a skin temperature at exactly 0 °C, where a melting snow
+    # surface sits; in Kelvin, the iterate is never near zero.
+    T₀ = constants.thermodynamics.temperature_water_freeze
+    objective = ObjectiveFunction(compute_skin_temperature_residual!, :skin_temperature; offset = T₀)
     solve!(out, (i, j), grid, fields, objective, skinT.solver, tile, skinT, seb, constants, args...)
     Ts = out.skin_temperature[i, j, end]
     return Ts
@@ -354,7 +329,7 @@ where `T̂ₛˢⁿ` is the unconstrained root of [`compute_skin_temperature_resi
 conduction relation. The limited temperature is stored in the `skin_temperature` of the tile.
 
 The solve is seeded from the previous limited solution `Tₛˢⁿ_prev ≤ 0 °C`, which sits at exactly 0 °C
-while the snow surface melts; the solve iterates in Kelvin (see [`skin_temperature_objective`](@ref)), so
+while the snow surface melts; the solve iterates in Kelvin (see the method for [`SnowFree`](@ref)), so
 the solver can leave that seed. Note that the residual has a kink in its derivative near 0 °C, where the
 saturation humidity switches between ice and liquid water; both branches agree in value.
 """
@@ -370,12 +345,15 @@ saturation humidity switches between ice and liquid water; both branches agree i
     T_melt = zero(NF)
     # Seed the solve from the previous limited skin temperature of the tile
     Ts_prev = out.skin_temperature[i, j, end]
-    out.skin_temperature[i, j, end] = ifelse(Ts_prev > T_melt, T_melt, Ts_prev)
-    objective = skin_temperature_objective(constants)
+    Ts_seed = min(Ts_prev, T_melt)
+    out.skin_temperature[i, j, end] = Ts_seed
+    # Iterate in Kelvin, as for the snow-free tile
+    T₀ = constants.thermodynamics.temperature_water_freeze
+    objective = ObjectiveFunction(compute_skin_temperature_residual!, :skin_temperature; offset = T₀)
     solve!(out, (i, j), grid, fields, objective, skinT.solver, tile, skinT, seb, constants, args...)
     # Limit the unconstrained root to the melting point
     Ts_unconstrained = out.skin_temperature[i, j, end]
-    Ts = ifelse(Ts_unconstrained > T_melt, T_melt, Ts_unconstrained)
+    Ts = min(Ts_unconstrained, T_melt)
     out.skin_temperature[i, j, end] = Ts
     return Ts
 end
