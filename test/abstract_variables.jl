@@ -49,6 +49,15 @@ end
     var_convenience = Terrarium.var(:saturation, XYZ(x = Center(), y = Center(), z = Face()))
     @test Terrarium.varname(var_convenience) == :saturation
     @test Terrarium.vardims(var_convenience).z isa Face
+
+    # Test that the element type is carried by the type, so that variables stay isbits
+    # (required to pass them to kernels, e.g. as boundary condition placeholders)
+    @test Base.eltype(var) === nothing
+    @test isbits(var)
+    var_eltype = Terrarium.var(:pools, XY(); eltype = NTuple{3, Float32})
+    @test Base.eltype(var_eltype) === NTuple{3, Float32}
+    @test isbits(var_eltype)
+    @test var_eltype != Terrarium.var(:pools, XY())
 end
 
 @testset "PrognosticVariable construction" begin

@@ -24,4 +24,4 @@ set!(integrator.state.windspeed, 1.0) # 1 m/s
 set!(integrator.state.specific_humidity, 1.0e-4) # kg/kg
 Δt = 60.0
 @time timestep!(integrator, Δt)
-@show integrator.state.latent_heat_flux[1, 1, 1]
+@show on_architecture(CPU(), interior(integrator.state.latent_heat_flux))[1, 1, 1]

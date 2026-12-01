@@ -187,21 +187,23 @@ using the given `ColumnRingGrid`. Only masked grid points are copied to the Ocea
 For 2D RingGrids fields, returns a 2D Oceananigans field. For 3D fields, returns a 3D field.
 """
 function Oceananigans.Field(ring_field::RingGrids.AbstractField, grid::ColumnRingGrid; domain = nothing)
+    # The masked gather is done on the host and the result is transferred to the device by `set!`.
+    # Logical indexing of a device array is scalar indexing on Reactant (the mask is kept on the host there)
     if ndims(ring_field) == 1
         # 2D field (horizontal only): treat the data as a single-column matrix so one masked gather
         # (`data[mask, :]`) serves both the 1D and 2D cases. There's a related Reactant bug that makes this necessary: https://github.com/EnzymeAD/Reactant.jl/issues/3087
         dims = XY()
-        data = reshape(on_architecture(architecture(grid), ring_field.data), :, 1)
+        data = reshape(on_architecture(CPU(), ring_field.data), :, 1)
     elseif ndims(ring_field) == 2
         # 3D field (horizontal + vertical or other dimensions)
         @assert size(grid.grid, 3) == size(ring_field, 2) "Vertical dimension mismatch: grid has $(size(grid.grid, 3)) layers, but field has $(size(ring_field, 2)) layers"
         dims = XYZ()
-        data = on_architecture(architecture(grid), ring_field.data)
+        data = on_architecture(CPU(), ring_field.data)
     else
         error("Unsupported number of dimensions for RingGrids.Field: $(ndims(ring_field))")
     end
 
-    mask = grid.mask.data   # host boolean mask (see note above)
+    mask = on_architecture(CPU(), grid.mask.data)
     gathered = data[mask, :]
     values = reshape(gathered, size(gathered, 1), 1, size(gathered, 2))
     loc = VarLocation(dims, domain)

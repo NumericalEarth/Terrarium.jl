@@ -255,21 +255,22 @@ end
     $TYPEDEF
 
 Represents metadata for a generic state variable with the given `name` and spatial `loc`.
+The type parameter `ET` is the element type of the `Field` allocated for this variable;
+`nothing` uses the grid's default (scalar) element type. It is a type parameter rather than a
+field so that `Variable` stays `isbits` and can be passed to kernels, e.g. as a boundary
+condition placeholder.
 """
-struct Variable{name, VL, UT} <: AbstractVariable{name, VL, UT}
+struct Variable{name, VL, UT, ET} <: AbstractVariable{name, VL, UT}
     "Variable location"
     loc::VL
 
     "Physical units"
     units::UT
 
-    "Element type of the `Field` allocated for this variable; `nothing` uses the grid's default (scalar) element type"
-    eltype::Union{Nothing, DataType}
-
-    Variable(name::Symbol, loc::VarLocation, units::Units = NoUnits; eltype::Union{Nothing, DataType} = nothing) = new{name, typeof(loc), typeof(units)}(loc, units, eltype)
+    Variable(name::Symbol, loc::VarLocation, units::Units = NoUnits; eltype::Union{Nothing, DataType} = nothing) = new{name, typeof(loc), typeof(units), eltype}(loc, units)
 end
 
-@inline Base.eltype(var::Variable) = var.eltype
+@inline Base.eltype(::Variable{name, VL, UT, ET}) where {name, VL, UT, ET} = ET
 
 """
     $TYPEDEF
