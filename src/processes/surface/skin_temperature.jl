@@ -274,7 +274,7 @@ conduction-side inverse (see [`compute_skin_temperature`](@ref)) for the demand 
 radiative and turbulent fluxes of the tile. Unlike [`compute_skin_temperature_residual!`](@ref), the fluxes are
 not recomputed, so this is a diagnostic of a completed solve. On the snow-covered tile, where the solved root
 is limited to the melting point, the residual equals `Q_melt·d_snow/(2κ_snow) ≤ 0` with the surface-melt
-surplus `Q_melt = Q_topˢⁿ − Gˢⁿ` (see [`snow_thermal_interface`](@ref)).
+surplus `Q_melt = Q_top − Gˢⁿ` (see [`thermal_interface`](@ref) and [`compute_snow_melt_energy_flux!`](@ref)).
 """
 @propagate_inbounds function compute_skin_temperature_residual(
         i, j, grid, fields,

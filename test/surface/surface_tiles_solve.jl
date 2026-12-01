@@ -99,7 +99,8 @@ end
         @test value(state_snow.snow_free.skin_temperature) == value(state_nosnow.skin_temperature)
         # the radiative temperature reproduces the skin temperature up to round-off
         @test value(state_snow.skin_temperature) ≈ value(state_nosnow.skin_temperature) atol = 1.0e-9
-        @test value(state_snow.snow_melt_energy_flux) == 0
+        # the melt flux is per unit snow-covered area, so it need not vanish with the snow cover, but never heats
+        @test value(state_snow.snow.snow_melt_energy_flux) <= 0
         @test value(state_snow.snow_surface_heat_flux) == 0
         @test value(state_snow.sublimation) == 0
         test_tile_aggregation(state_snow, model_snow)
@@ -117,8 +118,8 @@ end
         @test 0 < f < 1
         # the limit is active: the snow surface is at the melting point and the surplus melts snow
         @test value(state.snow.skin_temperature) == 0
-        @test value(state.snow_melt_energy_flux) < 0
-        @test value(state.snow_melt_energy_flux) ≈ f * (Q_top - G_sn) rtol = 1.0e-12
+        @test value(state.snow.snow_melt_energy_flux) < 0
+        @test value(state.snow.snow_melt_energy_flux) ≈ Q_top - G_sn rtol = 1.0e-12
         @test value(state.snow_surface_heat_flux) < f * G_sn
         # the snow-free tile is warmer than the snow tile
         @test value(state.snow_free.skin_temperature) > 0
@@ -145,7 +146,7 @@ end
         # the limit is inactive: the snow tile is converged, its demand is the snow-top conduction, and nothing melts
         @test value(state.snow.skin_temperature) < 0
         @test Q_top ≈ G_sn atol = 1.0e-6
-        @test value(state.snow_melt_energy_flux) == 0
+        @test value(state.snow.snow_melt_energy_flux) == 0
     end
 end
 
@@ -170,7 +171,7 @@ end
     @test value(state.snow_free.albedo) < value(state.snow.albedo)
     @test value(state.snow_free.skin_temperature) > 0
     @test value(state.snow.skin_temperature) < 0
-    @test value(state.snow_melt_energy_flux) == 0
+    @test value(state.snow.snow_melt_energy_flux) == 0
 end
 
 @testset "Tiled SEB: standalone flux launches without snow" begin
@@ -275,21 +276,22 @@ end
     model = tile_test_model(NF)
     grid = get_grid(model)
     constants = model.constants
+    skinT = model.surface_energy_balance.skin_temperature
     evtr = Terrarium.get_evapotranspiration(model.surface_hydrology)
     for (forcing, limited) in ((warm_forcing, true), (cold_forcing, false))
         integrator = tile_test_state(model; snow_water_equivalent = 0.05, snow_temperature = -2.0, ground_temperature = 2.0, forcing...)
         state = solve_surface!(integrator.state, model)
         f = value(state.snow_cover_fraction)
         @test 0 < f < 1
-        # skin temperature residuals: the snow-free tile is converged, and the grid-cell diagnostic reports it
+        # skin temperature residuals: the snow-free tile is converged, and there is no grid-cell residual with snow
         r_snow_free = Terrarium.diagnose_skin_temperature_residual(state, model, SnowFree())[1, 1, 1]
         @test r_snow_free ≈ 0 atol = 1.0e-6
-        @test Terrarium.diagnose_skin_temperature_residual(state, model)[1, 1, 1] == r_snow_free
+        @test_throws MethodError Terrarium.diagnose_skin_temperature_residual(state, model)
         # the snow-covered tile is converged while the limit is inactive; while it is active, the residual is the
         # surface-melt surplus Q_melt carried across the snow conduction, Q_melt·d_snow/(2κ_snow) ≤ 0
         r_snow = Terrarium.diagnose_skin_temperature_residual(state, model, SnowCovered())[1, 1, 1]
-        _, κ_snow, d_snow = Terrarium.snow_thermal_interface(1, 1, grid, state, model.snow, constants)
-        Q_melt = value(state.snow_melt_energy_flux) / f
+        _, κ_snow, d_snow = Terrarium.thermal_interface(1, 1, grid, state, SnowCovered(), skinT, constants, model.snow)
+        Q_melt = value(state.snow.snow_melt_energy_flux)
         if limited
             @test Q_melt < 0
             @test r_snow ≈ Q_melt * d_snow / (2κ_snow) rtol = 1.0e-8

@@ -47,11 +47,13 @@ value(field) = field[1, 1, end]
 function record_melt!(integrator, land, nsteps; Δt = 900.0)
     state = integrator.state
     names = (
-        :snow_cover_fraction, :snow_surface_heat_flux, :snow_basal_heat_flux, :sublimation, :snow_melt_energy_flux,
+        :snow_cover_fraction, :snow_surface_heat_flux, :snow_basal_heat_flux, :sublimation,
         :infiltration, :surface_runoff, :snow_water_equivalent, :snow_energy, :snow_liquid_fraction,
     )
     before = NamedTuple{names}(ntuple(_ -> zeros(nsteps), length(names)))
     snow_skin_temperature = zeros(nsteps)
+    # surface-melt energy flux of the snow-covered tile, per unit snow-covered area
+    snow_melt_energy_flux = zeros(nsteps)
     names_after = (:snow_water_equivalent, :snow_energy, :snow_liquid_fraction, :meltwater_flux)
     after = NamedTuple{names_after}(ntuple(_ -> zeros(nsteps), length(names_after)))
     # drainage of the initial state, which the surface hydrology receives in the first step
@@ -63,12 +65,13 @@ function record_melt!(integrator, land, nsteps; Δt = 900.0)
             getproperty(before, name)[n] = value(getproperty(state, name))
         end
         snow_skin_temperature[n] = value(state.snow.skin_temperature)
+        snow_melt_energy_flux[n] = value(state.snow.snow_melt_energy_flux)
         timestep!(integrator, Δt)
         for name in names_after
             getproperty(after, name)[n] = value(getproperty(state, name))
         end
     end
-    return (; before, after, snow_skin_temperature, meltwater_initial, Δt)
+    return (; before, after, snow_skin_temperature, snow_melt_energy_flux, meltwater_initial, Δt)
 end
 
 # Melt (m) over the steps `window`: the liquid water produced in the pack plus its drainage, from an initial liquid
@@ -107,7 +110,7 @@ cold_content(land, U₀, W₀) = -land.constants.material.density_water * land.c
     # The snow skin never exceeds the melting point, and sits at it while the pack melts
     @test all(record.snow_skin_temperature .<= 0)
     @test record.snow_skin_temperature[1] == 0
-    @test all(before.snow_melt_energy_flux .<= 0)
+    @test all(record.snow_melt_energy_flux .<= 0)
 
     # Melt rate. The melt is the liquid water produced in the pack plus the drainage, not the SWE loss alone,
     # since the first meltwater is held below the capillary retention (and deposition from the moist air adds
@@ -138,7 +141,7 @@ cold_content(land, U₀, W₀) = -land.constants.material.density_water * land.c
     @test melt_rate_dark > melt_rate
 
     # Snowpack energy: the change over the run equals the time-integrated grid-cell fluxes through the top
-    # (f·Q_topˢⁿ, positive upward) and the base (f·Q_base) and the sublimation correction ρ_w·L_sl·E_subl, all
+    # (f·Q_top, positive upward) and the base (f·Q_base) and the sublimation correction ρ_w·L_sl·E_subl, all
     # applied while the pack exists; the precipitation term is zero without precipitation.
     snow_present = before.snow_water_equivalent .> 0
     flux_integral = Δt * sum((before.snow_basal_heat_flux .- before.snow_surface_heat_flux .+ ρ_w * L_sl .* before.sublimation) .* snow_present)

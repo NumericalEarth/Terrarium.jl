@@ -18,21 +18,23 @@ variable_namespaces(vars::Tuple) = filter(var -> isa(var, Namespace), vars)
     vars = Terrarium.variables(seb, snow)
     namespaces = variable_namespaces(vars)
     @test map(varname, namespaces) == (:snow_free, :snow)
-    # The root keeps the grid-cell skin temperature, fluxes, albedo, and emissivity, and adds the melt flux
+    # The root keeps the grid-cell skin temperature, fluxes, albedo, and emissivity, but no melt flux
     root_names = map(varname, root_variables(vars))
-    for name in (:skin_temperature, :surface_shortwave_up, :surface_longwave_up, :surface_net_radiation, :sensible_heat_flux, :latent_heat_flux, :ground_heat_flux, :albedo, :emissivity, :snow_melt_energy_flux, :ground_temperature)
+    for name in (:skin_temperature, :surface_shortwave_up, :surface_longwave_up, :surface_net_radiation, :sensible_heat_flux, :latent_heat_flux, :ground_heat_flux, :albedo, :emissivity, :ground_temperature)
         @test name ∈ root_names
     end
-    # Each tile owns the auxiliaries of the SEB but no input
+    @test :snow_melt_energy_flux ∉ root_names
+    # Each tile owns the auxiliaries of the SEB but no input; the snow-covered tile adds its melt flux
     tile_names = map(varname, Terrarium.auxiliary_variables(Terrarium.variables(seb)))
     @test :skin_temperature ∈ tile_names
     @test :ground_temperature ∉ tile_names
     for ns in namespaces
         tile_vars = Terrarium.variables(ns)
         @test !any(var -> isa(var, InputVariable), tile_vars)
-        @test map(varname, tile_vars) == tile_names
-        @test :snow_melt_energy_flux ∉ map(varname, tile_vars)
     end
+    snow_free_ns, snow_ns = namespaces
+    @test map(varname, Terrarium.variables(snow_free_ns)) == tile_names
+    @test map(varname, Terrarium.variables(snow_ns)) == (tile_names..., :snow_melt_energy_flux)
 
     # The prescribed SEB is owned by the coupler and is not tiled
     prescribed_seb = PrescribedSurfaceEnergyBalance(NF)
@@ -68,13 +70,15 @@ end
         @test :sublimation ∈ keys(fields.snow)
         @test :sublimation_conductance ∈ keys(fields.snow)
         @test fields.snow.sublimation === state.snow.sublimation
-        @test all(iszero, interior(state.snow_melt_energy_flux))
+        @test !hasproperty(state, :snow_melt_energy_flux)
+        @test hasproperty(state.snow, :snow_melt_energy_flux)
+        @test !hasproperty(state.snow_free, :snow_melt_energy_flux)
+        @test all(iszero, interior(state.snow.snow_melt_energy_flux))
         for tile in (state.snow, state.snow_free)
             @test hasproperty(tile, :skin_temperature)
             @test hasproperty(tile, :albedo)
             @test hasproperty(tile, :sensible_heat_flux)
             @test !hasproperty(tile, :ground_temperature)
-            @test !hasproperty(tile, :snow_melt_energy_flux)
             # namespaced fields are distinct from the root fields
             @test tile.skin_temperature !== state.skin_temperature
         end

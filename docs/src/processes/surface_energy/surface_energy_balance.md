@@ -87,14 +87,15 @@ The root fields keep their grid-cell meaning and are formed by the aggregation a
 |---|---|
 | `surface_shortwave_up`, `surface_longwave_up`, `surface_net_radiation`, `sensible_heat_flux`, `latent_heat_flux` | $f\, X^{sn} + (1 - f)\, X^{sf}$ |
 | `ground_heat_flux` | $G^{sf}$, the conduction into the bare ground per unit snow-free area |
-| `snow_surface_heat_flux` | $f\, Q_{\text{top}}^{sn}$, the flux through the top of the snowpack |
-| `snow_melt_energy_flux` | $f\, Q_{\text{melt}} = f\, (Q_{\text{top}}^{sn} - G^{sn}) \le 0$, zero while the limit is inactive |
+| `snow_surface_heat_flux` | $f\, Q_{\text{top}}$, the flux through the top of the snowpack |
 | `evaporation_ground`, `transpiration`, `evaporation_canopy` | $(1 - f)\, E^{sf}$ |
 | `sublimation` | $f\, E_{\text{subl}}$ |
 | `albedo`, `emissivity` | the area-weighted blend of the tile values (see [Albedo and emissivity](@ref "Albedo and emissivity")) |
 | `skin_temperature` | the radiative temperature $T_{\text{rad}}$ with $\varepsilon \sigma T_{\text{rad}}^4 = L_{\uparrow} - (1 - \varepsilon) L_{\downarrow}$ |
 
-The surface energy is conserved by construction: the area-weighted demand of the tiles, $f\,(R_{\text{net}} + H + LE)^{sn} + (1 - f)\,(R_{\text{net}} + H + LE)^{sf}$, equals the grid-cell $R_{\text{net}} + H + LE$ and the flux $f\, Q_{\text{top}}^{sn} + (1 - f)\, G^{sf}$ delivered by the snowpack and the ground.
+The snow-covered tile additionally stores its surface-melt energy flux per unit snow-covered area, `snow => snow_melt_energy_flux`, $Q_{\text{melt}} = Q_{\text{top}} - G^{sn} \le 0$ while the limit is active and zero otherwise; it has no grid-cell counterpart, since the snowpack receives the melt energy as part of $f\, Q_{\text{top}}$.
+
+The surface energy is conserved by construction: the area-weighted demand of the tiles, $f\,(R_{\text{net}} + H + LE)^{sn} + (1 - f)\,(R_{\text{net}} + H + LE)^{sf}$, equals the grid-cell $R_{\text{net}} + H + LE$ and the flux $f\, Q_{\text{top}} + (1 - f)\, G^{sf}$ delivered by the snowpack and the ground.
 Without snow, or with a snow component and $f = 0$, the snow-free tile and the grid cell coincide.
 
 Both tiles share one aerodynamic resistance, and the snow-covered tile solve runs in every grid cell with a snow component, including snow-free cells, since the kernel rules leave no clean way to skip it per cell.
@@ -166,15 +167,15 @@ With snow, the fused kernels evaluate the fluxes of each tile, and the aggregati
 ```@docs; canonical = false
 compute_surface_energy_fluxes!(out, i, j, grid, fields, tile::AbstractSnowTile, seb::SurfaceEnergyBalance, constants::PhysicalConstants, atmos::AbstractAtmosphere, hydrology::Optional{AbstractSurfaceHydrology}, snow::Optional{AbstractSnow})
 compute_surface_energy_fluxes!(out, i, j, grid, fields, seb::SurfaceEnergyBalance, constants::PhysicalConstants, atmos::AbstractAtmosphere, hydrology::Optional{AbstractSurfaceHydrology})
-compute_surface_tile_aggregation!
-tile_weighted_mean
-compute_aggregated_radiative_fluxes!
-compute_aggregated_turbulent_fluxes!
-compute_aggregated_ground_heat_flux!
-compute_snow_tile_fluxes!
-compute_radiative_skin_temperature!
+finalize_grid_surface_energy_balance!
+weighted_mean
+compute_grid_radiative_fluxes!
+compute_grid_turbulent_fluxes!
+compute_grid_ground_heat_flux!
+compute_snow_grid_surface_heat_flux!
+compute_snow_melt_energy_flux!
+compute_skin_temperature!
 compute_snow_top_fluxes!
-compute_tile_sublimation!
 ```
 
 ## References

@@ -103,15 +103,15 @@ function test_skin_temperature_solve!(
         # snow tile: at or below the melting point, converged unless limited, and melting only when limited
         fields_sn = get_fields(state, SnowCovered(), seb, model.atmosphere, snow)
         Ts_sn = fields_sn.skin_temperature[1, 1]
-        Tsnow, κsnow, dsnow = Terrarium.snow_thermal_interface(1, 1, grid, fields_sn, snow, constants)
+        Tsnow, κsnow, dsnow = Terrarium.thermal_interface(1, 1, grid, fields_sn, SnowCovered(), skinT, constants, snow)
         @test Ts_sn <= 0
         @test fields_sn.ground_heat_flux[1, 1] ≈ 2 * κsnow * (Tsnow - Ts_sn) / dsnow
         Ts_sn_implicit = Terrarium.compute_skin_temperature(1, 1, grid, fields_sn, SnowCovered(), skinT, seb, constants, snow)
         if Ts_sn < 0
             @test abs(Ts_sn - Ts_sn_implicit) < tolerance
-            @test state.snow_melt_energy_flux[1, 1] == 0
+            @test state.snow.snow_melt_energy_flux[1, 1] == 0
         else
-            @test state.snow_melt_energy_flux[1, 1] <= 0
+            @test state.snow.snow_melt_energy_flux[1, 1] <= 0
         end
     end
 

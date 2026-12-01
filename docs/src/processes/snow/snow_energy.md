@@ -74,15 +74,15 @@ snow-free part of the grid cell.
 
 ### Surface melt
 
-The top flux ``Q_\text{top}^{sn}`` is the demand of the snow-covered surface tile,
-``Q_\text{top}^{sn} = R_\text{net}^{sn} + H^{sn} + LE^{sn}``, evaluated at its skin temperature ``T_s^{sn}``,
+The top flux ``Q_\text{top}`` is the demand of the snow-covered surface tile,
+``Q_\text{top} = R_\text{net}^{sn} + H^{sn} + LE^{sn}``, evaluated at its skin temperature ``T_s^{sn}``,
 which is limited to the melting point (see [Skin temperature](@ref "Skin temperature") and
 [Surface energy balance](@ref surface_energy_balance_docs)). It is stored as the grid-cell mean
-`snow_surface_heat_flux` ``= f\,Q_\text{top}^{sn}``. While the snow surface is below the melting point,
-``Q_\text{top}^{sn}`` equals the conduction ``G^{sn} = 2\kappa_\text{snow}(T_\text{snow} - T_s^{sn})/d_\text{snow}``
+`snow_surface_heat_flux` ``= f\,Q_\text{top}``. While the snow surface is below the melting point,
+``Q_\text{top}`` equals the conduction ``G^{sn} = 2\kappa_\text{snow}(T_\text{snow} - T_s^{sn})/d_\text{snow}``
 through the upper half of the pack. While the limit is active (``T_s^{sn} = 0`` °C), it also carries the
-surface-melt surplus that conduction alone could not, stored as the diagnostic
-`snow_melt_energy_flux` ``= f\,Q_\text{melt}`` with ``Q_\text{melt} = Q_\text{top}^{sn} - G^{sn} \le 0``.
+surface-melt surplus that conduction alone could not, stored per unit snow-covered area as the diagnostic
+`snow => snow_melt_energy_flux` ``= Q_\text{melt} = Q_\text{top} - G^{sn} \le 0`` of the snow-covered tile.
 The snow energy tendency and the [`FreeWater`](@extref FreezeCurves.FreeWater) closure turn this energy into
 liquid water, which the meltwater drainage then removes; the surface melt thus needs no separate mass flux.
 
