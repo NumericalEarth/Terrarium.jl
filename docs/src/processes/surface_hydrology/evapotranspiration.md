@@ -285,28 +285,29 @@ E_{\text{subl}} = \frac{\rho_a}{\rho_w} \frac{\Delta q(T_s^{sn})}{r_a},
 ```
 
 at the rate $E_{\text{subl}}$ per unit snow-covered area stored in `snow => sublimation`, where $\Delta q$ is taken over ice for a sub-freezing surface and the vapor conductance $1 / r_a$ is stored in `snow => sublimation_conductance`, held fixed during the skin temperature solve like the conductances of the snow-free tile.
-The sublimation does not depend on the evapotranspiration scheme, and the tiled surface energy balance recomputes it at the solved skin temperature of the snow-covered tile.
+Each evapotranspiration scheme computes the sublimation of the snow-covered tile with its own method, but since the snow surface is saturated and buries the vegetation, the rate is currently the same for both schemes; the tiled surface energy balance recomputes it at the solved skin temperature of the snow-covered tile.
 The root flux fields keep their names and hold the grid-cell means read by the soil, canopy, and snow processes, formed by the surface tile aggregation: the evapotranspiration fluxes as $(1 - f_{\text{snow}})\, E^{sf}$ and the root `sublimation` as $f_{\text{snow}}\, E_{\text{subl}}$.
 The latent heat flux of each tile is that of its own water flux, $LE^{sf} = \rho_w L_{lv} E^{sf}$ and $LE^{sn} = \rho_w L_{sg} E_{\text{subl}}$, and the grid-cell latent heat flux is their area-weighted mean,
 ```math
 LE = \rho_w \left[(1 - f_{\text{snow}})\, L_{lv}\, E^{sf} + f_{\text{snow}}\, L_{sg}\, E_{\text{subl}}\right].
 ```
-The evapotranspiration of each tile per unit tile area can be diagnosed with `diagnose_evaporation_flux(state, model, tile)` for the [`SnowFree`](@ref) and [`SnowCovered`](@ref) markers.
+The evapotranspiration of each tile per unit tile area can be diagnosed with `diagnose_evaporation_flux(state, model, tile)` for the [`SnowFree`](@ref) and [`SnowCovered`](@ref) markers, while `diagnose_evaporation_flux(state, model)` without a marker returns the grid-cell mean, with or without snow.
 
 ```@docs; canonical = false
-variables(evtr::AbstractEvapotranspiration, ::Nothing)
 variables(evtr::AbstractEvapotranspiration, ::AbstractSnow)
 conductance_variables
 flux_variables
 auxiliary_fields(state, tile::SnowFree, evtr::AbstractEvapotranspiration)
+auxiliary_fields(state, tile::SnowCovered, ::AbstractEvapotranspiration)
 variables(hydrology::SurfaceHydrology, snow::Optional{AbstractSnow})
 compute_auxiliary!(state, grid, hydrology::SurfaceHydrology, constants::PhysicalConstants, atmos::AbstractAtmosphere, soil::Optional{AbstractSoil}, vegetation::Optional{AbstractVegetation}, snow::Optional{AbstractSnow}, args...)
 compute_evapotranspiration!
 compute_auxiliary!(state, grid, tile::SnowFree, evaporation::BareGroundEvaporation, ::NoCanopyInterception, constants::PhysicalConstants, atmos::AbstractAtmosphere, soil::Optional{AbstractSoil})
 compute_auxiliary!(state, grid, tile::SnowFree, evapotranspiration::PALADYNCanopyEvapotranspiration, interception::AbstractCanopyInterception, constants::PhysicalConstants, atmos::AbstractAtmosphere, soil::AbstractSoil, vegetation::AbstractVegetation)
-compute_auxiliary!(state, grid, tile::SnowCovered, evtr::AbstractEvapotranspiration, interception::AbstractCanopyInterception, constants::PhysicalConstants, atmos::AbstractAtmosphere, args...)
-compute_aggregated_evapotranspiration!
-compute_aggregated_sublimation!
+compute_auxiliary!(state, grid, tile::SnowCovered, evaporation::BareGroundEvaporation, ::NoCanopyInterception, constants::PhysicalConstants, atmos::AbstractAtmosphere, soil::Optional{AbstractSoil})
+compute_auxiliary!(state, grid, tile::SnowCovered, evapotranspiration::PALADYNCanopyEvapotranspiration, interception::AbstractCanopyInterception, constants::PhysicalConstants, atmos::AbstractAtmosphere, soil::AbstractSoil, vegetation::AbstractVegetation)
+compute_grid_evapotranspiration!
+compute_grid_sublimation!
 total_evapotranspiration_flux
 ```
 
