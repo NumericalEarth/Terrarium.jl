@@ -54,7 +54,7 @@ tile marker): the snow-free tile stores its conductances at the root and its flu
 namespace, per unit snow-free area and at the snow-free skin temperature, and the snow-covered tile stores
 its sublimation in the `snow` namespace, per unit snow-covered area and at the snow-covered skin temperature. The grid-cell means
 read by the soil, canopy, and snow processes are formed afterwards by the surface energy balance (see
-[`compute_aggregated_evapotranspiration!`](@ref)).
+[`compute_grid_evapotranspiration!`](@ref)).
 """
 function compute_auxiliary!(
         state, grid,

@@ -343,7 +343,7 @@ The prescribed surface energy balance is not split into tiles (the coupler owns 
 evaluated on the grid-cell state with or without snow. The evapotranspiration is still split: it is
 recomputed on the `snow_free` namespace at the (prescribed) grid-cell skin temperature, and its grid-cell
 means `(1 − f)·Eˢᶠ` and the sublimation mean `f·E_subl` of the snow-covered tile are then formed (see
-[`compute_aggregated_evapotranspiration!`](@ref)).
+[`compute_grid_evapotranspiration!`](@ref)).
 """
 function solve_surface_energy_balance!(
         state, grid,
@@ -448,19 +448,11 @@ the snow-free tile (see the method for [`SnowFree`](@ref)).
 """
     $TYPEDSIGNATURES
 
-Return the area-weighted mean `f·Xˢⁿ + (1 − f)·Xˢᶠ` of the snow-covered and snow-free tile values `Xˢⁿ` and
-`Xˢᶠ` for the snow-covered area fraction `f`.
-"""
-@inline tile_weighted_mean(f, X_snow, X_snow_free) = f * X_snow + (1 - f) * X_snow_free
-
-"""
-    $TYPEDSIGNATURES
-
-Store the area-weighted means (see [`tile_weighted_mean`](@ref)) of the upwelling shortwave and longwave
+Store the area-weighted means (see [`weighted_mean`](@ref)) of the upwelling shortwave and longwave
 radiation and the net radiation of the snow-covered (`fields.snow`) and snow-free (`fields.snow_free`) tiles
 into the grid-cell output fields `out`, for the snow-covered area fraction of `snow`.
 """
-@propagate_inbounds function compute_aggregated_radiative_fluxes!(
+@propagate_inbounds function compute_grid_radiative_fluxes!(
         out, i, j, grid, fields,
         ::DiagnosedRadiativeFluxes,
         snow::AbstractSnow
@@ -475,9 +467,9 @@ into the grid-cell output fields `out`, for the snow-covered area fraction of `s
     LW_up_snow_free = fields.snow_free.surface_longwave_up[i, j, end]
     R_net_snow_free = fields.snow_free.surface_net_radiation[i, j, end]
     # Grid-cell means f·Xˢⁿ + (1 − f)·Xˢᶠ
-    out.surface_shortwave_up[i, j, end] = tile_weighted_mean(f, SW_up_snow, SW_up_snow_free)
-    out.surface_longwave_up[i, j, end] = tile_weighted_mean(f, LW_up_snow, LW_up_snow_free)
-    out.surface_net_radiation[i, j, end] = tile_weighted_mean(f, R_net_snow, R_net_snow_free)
+    out.surface_shortwave_up[i, j, end] = weighted_mean(f, SW_up_snow, SW_up_snow_free)
+    out.surface_longwave_up[i, j, end] = weighted_mean(f, LW_up_snow, LW_up_snow_free)
+    out.surface_net_radiation[i, j, end] = weighted_mean(f, R_net_snow, R_net_snow_free)
     return nothing
 end
 
@@ -487,7 +479,7 @@ end
 With prescribed radiative fluxes, the upwelling radiation is an input shared by both tiles, so only the net
 radiation is aggregated.
 """
-@propagate_inbounds function compute_aggregated_radiative_fluxes!(
+@propagate_inbounds function compute_grid_radiative_fluxes!(
         out, i, j, grid, fields,
         ::PrescribedRadiativeFluxes,
         snow::AbstractSnow
@@ -497,17 +489,17 @@ radiation is aggregated.
     R_net_snow = fields.snow.surface_net_radiation[i, j, end]
     R_net_snow_free = fields.snow_free.surface_net_radiation[i, j, end]
     # Grid-cell mean f·R_netˢⁿ + (1 − f)·R_netˢᶠ
-    out.surface_net_radiation[i, j, end] = tile_weighted_mean(f, R_net_snow, R_net_snow_free)
+    out.surface_net_radiation[i, j, end] = weighted_mean(f, R_net_snow, R_net_snow_free)
     return nothing
 end
 
 """
     $TYPEDSIGNATURES
 
-Store the area-weighted means (see [`tile_weighted_mean`](@ref)) of the sensible and latent heat fluxes of
+Store the area-weighted means (see [`weighted_mean`](@ref)) of the sensible and latent heat fluxes of
 the snow-covered and snow-free tiles into the grid-cell output fields `out`.
 """
-@propagate_inbounds function compute_aggregated_turbulent_fluxes!(
+@propagate_inbounds function compute_grid_turbulent_fluxes!(
         out, i, j, grid, fields,
         ::DiagnosedTurbulentFluxes,
         snow::AbstractSnow
@@ -520,13 +512,13 @@ the snow-covered and snow-free tiles into the grid-cell output fields `out`.
     H_snow_free = fields.snow_free.sensible_heat_flux[i, j, end]
     LE_snow_free = fields.snow_free.latent_heat_flux[i, j, end]
     # Grid-cell means f·Xˢⁿ + (1 − f)·Xˢᶠ
-    out.sensible_heat_flux[i, j, end] = tile_weighted_mean(f, H_snow, H_snow_free)
-    out.latent_heat_flux[i, j, end] = tile_weighted_mean(f, LE_snow, LE_snow_free)
+    out.sensible_heat_flux[i, j, end] = weighted_mean(f, H_snow, H_snow_free)
+    out.latent_heat_flux[i, j, end] = weighted_mean(f, LE_snow, LE_snow_free)
     return nothing
 end
 
 # Prescribed turbulent fluxes are inputs shared by both tiles, so there is nothing to aggregate.
-@propagate_inbounds compute_aggregated_turbulent_fluxes!(out, i, j, grid, fields, ::PrescribedTurbulentFluxes, ::AbstractSnow) = nothing
+@propagate_inbounds compute_grid_turbulent_fluxes!(out, i, j, grid, fields, ::PrescribedTurbulentFluxes, ::AbstractSnow) = nothing
 
 """
     $TYPEDSIGNATURES
@@ -535,13 +527,13 @@ Store the ground heat flux of the snow-free tile, `Gˢᶠ`, in the grid-cell `gr
 meaning as the per-unit-area conductive flux into the bare ground, from which the soil-top boundary flux is
 formed (see [`compute_snow_interface_fluxes!`](@ref)).
 """
-@propagate_inbounds function compute_aggregated_ground_heat_flux!(out, i, j, grid, fields, ::DiagnosedGroundHeatFlux)
+@propagate_inbounds function compute_grid_ground_heat_flux!(out, i, j, grid, fields, ::DiagnosedGroundHeatFlux)
     out.ground_heat_flux[i, j, end] = fields.snow_free.ground_heat_flux[i, j, end]
     return nothing
 end
 
 # A prescribed ground heat flux is an input field, so it is left untouched.
-@propagate_inbounds compute_aggregated_ground_heat_flux!(out, i, j, grid, fields, ::PrescribedGroundHeatFlux) = nothing
+@propagate_inbounds compute_grid_ground_heat_flux!(out, i, j, grid, fields, ::PrescribedGroundHeatFlux) = nothing
 
 """
     $TYPEDSIGNATURES
@@ -550,7 +542,7 @@ Store the radiative skin temperature (see [`compute_radiative_skin_temperature`]
 its `skin_temperature`, computed from the aggregated `surface_longwave_up` and the blended `emissivity` in
 `fields`.
 """
-@propagate_inbounds function compute_radiative_skin_temperature!(
+@propagate_inbounds function compute_skin_temperature!(
         out, i, j, grid, fields,
         ::ImplicitSkinTemperature,
         rad::AbstractRadiativeFluxes,
@@ -660,13 +652,13 @@ The surface energy is conserved by construction: the area-weighted demand of the
         hydrology::Optional{AbstractSurfaceHydrology},
         snow::AbstractSnow
     )
-    compute_aggregated_radiative_fluxes!(out, i, j, grid, fields, seb.radiative_fluxes, snow)
-    compute_aggregated_turbulent_fluxes!(out, i, j, grid, fields, seb.turbulent_fluxes, snow)
-    compute_aggregated_ground_heat_flux!(out, i, j, grid, fields, seb.ground_heat_flux)
-    compute_snow_tile_fluxes!(out, i, j, grid, fields, seb, snow)
-    compute_aggregated_evapotranspiration!(out, i, j, grid, fields, hydrology, snow)
+    compute_grid_radiative_fluxes!(out, i, j, grid, fields, seb.radiative_fluxes, snow)
+    compute_grid_turbulent_fluxes!(out, i, j, grid, fields, seb.turbulent_fluxes, snow)
+    compute_grid_ground_heat_flux!(out, i, j, grid, fields, seb.ground_heat_flux)
+    compute_snow_grid_surface_heat_flux!(out, i, j, grid, fields, seb, snow)
+    compute_grid_evapotranspiration!(out, i, j, grid, fields, hydrology, snow)
     # The radiative skin temperature reads the aggregated upwelling longwave radiation just stored in `out`
-    compute_radiative_skin_temperature!(out, i, j, grid, fields, seb.skin_temperature, seb.radiative_fluxes, seb.albedo, constants, atmos)
+    compute_skin_temperature!(out, i, j, grid, fields, seb.skin_temperature, seb.radiative_fluxes, seb.albedo, constants, atmos)
     return out
 end
 
@@ -755,17 +747,16 @@ end
         snow::AbstractSnow
     )
     i, j = @index(Global, NTuple)
-    compute_surface_tile_aggregation!(out, i, j, grid, fields, seb, constants, atmos, hydrology, snow)
+    finalize_grid_surface_energy_balance!(out, i, j, grid, fields, seb, constants, atmos, hydrology, snow)
 end
 
 @kernel inbounds = true function aggregate_evapotranspiration_kernel!(
         out, grid, fields,
-        evtr::AbstractEvapotranspiration,
+        hydrology::AbstractSurfaceHydrology,
         snow::AbstractSnow
     )
     i, j = @index(Global, NTuple)
-    compute_aggregated_evapotranspiration!(out, i, j, grid, fields, evtr, snow)
-    compute_aggregated_sublimation!(out, i, j, grid, fields, snow)
+    compute_grid_evapotranspiration!(out, i, j, grid, fields, hydrology, snow)
 end
 
 @kernel inbounds = true function compute_surface_energy_fluxes_kernel!(

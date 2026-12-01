@@ -268,13 +268,13 @@ Following the implementation of PALADYN, `Qh_can` is clamped to be strictly posi
 end
 
 """
-    $TYPEDEF
+    $TYPEDSIGNATURES
 
 Compute `transpiration`, `evaporation_ground`, and `evaporation_canopy` fluxes on `grid`
 for the given scheme `evapotranspiration` and process dependencies. The fluxes are per unit area of the
 surface they are evaluated on (the grid cell without snow, or the snow-free tile with snow); with snow,
 the grid-cell means `(1 − f_snow)·E` are formed by the surface tile aggregation (see
-[`compute_aggregated_evapotranspiration!`](@ref)).
+[`compute_grid_evapotranspiration!`](@ref)).
 """
 @propagate_inbounds function compute_evapotranspiration_fluxes!(
         out, i, j, grid, fields,
@@ -326,7 +326,7 @@ Store the grid-cell means `(1 − f)·Eˢᶠ` of the evapotranspiration fluxes o
 (`fields.snow_free`) in the root fields `out`, for the snow-covered area fraction `f` of `snow` (see the
 generic method of this function).
 """
-@propagate_inbounds function compute_aggregated_evapotranspiration!(out, i, j, grid, fields, ::PALADYNCanopyEvapotranspiration, snow::AbstractSnow)
+@propagate_inbounds function compute_grid_evapotranspiration!(out, i, j, grid, fields, ::PALADYNCanopyEvapotranspiration, snow::AbstractSnow)
     f = snow_cover_fraction(i, j, grid, fields, snow)
     # Per-area fluxes of the snow-free tile
     E_gnd = fields.snow_free.evaporation_ground[i, j, end]

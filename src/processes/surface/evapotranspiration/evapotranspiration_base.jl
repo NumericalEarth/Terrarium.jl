@@ -222,7 +222,7 @@ end
 Store the grid-cell mean `f·E_subl` of the sublimation of the snow-covered tile (`fields.snow`) in the root
 `sublimation` of `out`, for the snow-covered area fraction `f` of `snow`, as the snow mass balance expects.
 """
-@propagate_inbounds function compute_aggregated_sublimation!(out, i, j, grid, fields, snow::AbstractSnow)
+@propagate_inbounds function compute_grid_sublimation!(out, i, j, grid, fields, snow::AbstractSnow)
     f = snow_cover_fraction(i, j, grid, fields, snow)
     # Per-area sublimation of the snow-covered tile
     E_subl = fields.snow.sublimation[i, j, end]

@@ -61,11 +61,11 @@ surface tile (see [Evapotranspiration](@ref "Evapotranspiration")).
 
 The snow state is a grid-cell mean, so the fluxes entering its energy tendency must be grid-cell means too.
 With snow cover fraction ``f``, per-snow-area basal conduction ``Q_\text{base}``, per-snow-area top flux
-``Q_\text{top}^{sn}``, and per-bare-area ground heat flux ``G^{sf}`` (all positive upward):
+``Q_\text{top}``, and per-bare-area ground heat flux ``G^{sf}`` (all positive upward):
 
-- the snowpack receives ``f\,Q_\text{base}`` at its base and loses ``f\,Q_\text{top}^{sn}`` at its top;
+- the snowpack receives ``f\,Q_\text{base}`` at its base and loses ``f\,Q_\text{top}`` at its top;
 - the soil loses the blended flux ``f\,Q_\text{base} + (1 - f)\,G^{sf}`` through its top boundary;
-- the surface receives ``G_0 = (1 - f)\,G^{sf} + f\,Q_\text{top}^{sn}`` and passes it to the atmosphere.
+- the surface receives ``G_0 = (1 - f)\,G^{sf} + f\,Q_\text{top}`` and passes it to the atmosphere.
 
 The column (soil plus snow) therefore loses exactly ``G_0`` (plus the sublimation and precipitation enthalpy
 terms of the snow energy tendency), so energy is conserved. In particular, the bare-ground flux ``G^{sf}``
@@ -100,7 +100,7 @@ compute_snow_basal_heat_flux
 
 compute_snow_interface_fluxes!
 
-compute_snow_tile_fluxes!
+compute_snow_grid_surface_heat_flux!
 
 compute_snow_top_fluxes!
 ```

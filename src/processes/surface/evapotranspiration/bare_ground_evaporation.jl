@@ -155,6 +155,15 @@ end
     return Qh_gnd
 end
 
+"""
+    $TYPEDSIGNATURES
+
+Compute the ground evaporation flux `evaporation_ground` (m/s liquid water) at `i, j` from the stored ground
+evaporation conductance and the current skin temperature, and store it in `out`. The flux is per unit area of
+the surface it is evaluated on (the grid cell without snow, or the snow-free tile with snow); with snow, the
+grid-cell mean `(1 − f_snow)·E` is formed by the surface tile aggregation (see
+[`compute_grid_evapotranspiration!`](@ref)).
+"""
 @propagate_inbounds function compute_evapotranspiration_fluxes!(
         out, i, j, grid, fields,
         evaporation::BareGroundEvaporation{NF},
@@ -180,7 +189,7 @@ Store the grid-cell means `(1 − f)·Eˢᶠ` of the evapotranspiration fluxes o
 (`fields.snow_free`) in the root fields `out`, for the snow-covered area fraction `f` of `snow` (see the
 generic method of this function).
 """
-@propagate_inbounds function compute_aggregated_evapotranspiration!(out, i, j, grid, fields, ::BareGroundEvaporation, snow::AbstractSnow)
+@propagate_inbounds function compute_grid_evapotranspiration!(out, i, j, grid, fields, ::BareGroundEvaporation, snow::AbstractSnow)
     f = snow_cover_fraction(i, j, grid, fields, snow)
     # Per-area ground evaporation of the snow-free tile
     E_gnd = fields.snow_free.evaporation_ground[i, j, end]

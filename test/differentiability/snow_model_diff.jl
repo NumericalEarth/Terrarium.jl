@@ -155,7 +155,7 @@ function tiled_seb_state(forcing)
     return land, state
 end
 
-# Snow-top heat flux f·Q_topˢⁿ of the tiled surface energy balance at the (single) grid cell of `land`, evaluated
+# Snow-top heat flux f·Q_top of the tiled surface energy balance at the (single) grid cell of `land`, evaluated
 # with the kernel functions of the snow-covered tile solve and the aggregation (see `solve_surface_energy_balance!`)
 # rather than through the kernel launches: solve the tile skin temperature from the value stored in `state`, limit it
 # to the melting point, recompute the sublimation and the tile fluxes, and form the demand of the tile.
@@ -190,7 +190,7 @@ function snow_top_heat_flux_central_difference(state, land, name; h = 1.0e-4)
 end
 
 @testset "Tiled surface energy balance: differentiability across the melting-point limit" begin
-    # Warm forcing: the snow tile solve is limited to the melting point (Tₛˢⁿ = 0 °C), so f·Q_topˢⁿ is the
+    # Warm forcing: the snow tile solve is limited to the melting point (Tₛˢⁿ = 0 °C), so f·Q_top is the
     # demand at 0 °C, whose shortwave sensitivity is −f·(1 − α_snow). Cold forcing: the limit is inactive and the
     # sensitivity passes through the implicit snow tile solve. Both cases are far from the kink at 0 °C.
     warm = (air_temperature = 15.0, specific_humidity = 0.008, surface_shortwave_down = 250.0, surface_longwave_down = 320.0)
