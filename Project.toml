@@ -39,7 +39,7 @@ TerrariumRastersExt = "Rasters"
 TerrariumReactantExt = "Reactant"
 
 [compat]
-Adapt = "4 - 4.7"
+Adapt = "4"
 Checkpointing = "0.11"
 ConstructionBase = "1"
 DataStructures = "0.19"
