@@ -555,6 +555,7 @@ end
 
 # `StateVariables` is a `mutable struct` and therefore can never be passed as a GPU kernel argument
 # (it is not `isbits`). Adapting it yields a nested `NamedTuple` mirroring its fields instead.
+# The timestepper cache is deliberately excluded from the adapted state.
 # `getfield` is used since `getproperty` is overridden for `StateVariables`.
 function Adapt.adapt_structure(to, state::StateVariables)
     return (
@@ -563,7 +564,6 @@ function Adapt.adapt_structure(to, state::StateVariables)
         auxiliary = adapt(to, getfield(state, :auxiliary)),
         inputs = adapt(to, getfield(state, :inputs)),
         namespaces = adapt(to, getfield(state, :namespaces)),
-        timestepper_cache = adapt(to, getfield(state, :timestepper_cache)),
         clock = adapt(to, getfield(state, :clock)),
     )
 end

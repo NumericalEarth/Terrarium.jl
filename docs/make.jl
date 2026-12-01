@@ -47,7 +47,7 @@ end
 # Each entry should be a Pair: page_title => script_filename
 running_scripts = [
     "Soil column heat conduction" => "soil_heat_column.jl",
-    "Global soil heat conduction" => "soil_heat_global.jl",
+    "Global soil simulation" => "soil_global.jl",
     "Choosing a time stepper" => "soil_timestepping.jl",
 ]
 extending_scripts = [

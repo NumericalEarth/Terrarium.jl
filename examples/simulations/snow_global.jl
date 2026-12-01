@@ -16,6 +16,7 @@
 
 using Terrarium
 
+using ArgParse
 using CUDA
 using Dates
 using Rasters, NCDatasets
@@ -27,6 +28,23 @@ using Oceananigans: JLD2Writer, TimeInterval, prettytime, FieldTimeSeries, Callb
 using CairoMakie, GeoMakie
 import DisplayAs #hide
 
+# ## Command-line options
+#
+# The horizontal resolution of the model grid can be set from the command line via the number of
+# latitude rings per hemisphere of the full Gaussian grid, e.g. `--nlat-half 48`. The command-line
+# options are only parsed when the script is run directly; otherwise (e.g. when it is `include`d) the
+# defaults are used.
+settings = ArgParseSettings()
+@add_arg_table! settings begin
+    "--nlat-half"
+    help = "number of latitude rings per hemisphere of the full Gaussian model grid (72 ≈ 1°)"
+    arg_type = Int
+    default = 72
+end
+run_as_script = abspath(PROGRAM_FILE) == @__FILE__
+cli_args = run_as_script ? ARGS : String[]
+nlat_half = parse_args(cli_args, settings)["nlat-half"]
+
 # ## Architecture and grid
 #
 # Choose the GPU if one is available, otherwise fall back to the CPU.
@@ -34,11 +52,11 @@ arch = CUDA.functional() ? GPU() : CPU()
 NF = Float32
 @info "Setting up global snow simulation on $arch"
 
-# We here use again the native ERA5-Land land-sea mask regridded to ~1° (72-ring Gaussian grid).
+# We here use again the native ERA5-Land land-sea mask regridded to the model grid (~1° by default).
 land_sea_frac_native = RingGrids.Field(arch, ERA5LandInvariants(), "lsm"; NF)
-ring_grid = on_architecture(arch, RingGrids.FullGaussianGrid(72))
-land_sea_frac_N72 = RingGrids.interpolate(ring_grid, land_sea_frac_native)
-land_mask = land_sea_frac_N72 .> 0.5
+ring_grid = on_architecture(arch, RingGrids.FullGaussianGrid(nlat_half))
+land_sea_frac = RingGrids.interpolate(ring_grid, land_sea_frac_native)
+land_mask = land_sea_frac .> 0.5
 grid = ColumnRingGrid(arch, NF, UniformSpacing(Δz = 0.1, N = 1), land_mask.grid, land_mask)
 
 # The `x`-axis of the underlying `RectilinearGrid` indexes land points in ring order; we grab the

@@ -74,7 +74,7 @@ loss_value = compiled_grad!(integrator, dintegrator, Δt, nsteps, checkpointing)
 # plot it against depth.
 
 dU = Array(interior(dintegrator.state.internal_energy))[1, 1, :]
-zs = znodes(integrator.state.temperature)
+zs = on_architecture(CPU(), znodes(integrator.state.temperature))
 
 f = Makie.Figure()
 Makie.Axis(f[1, 1], ylabel = "Soil depth / m", xlabel = "Sensitivity ∂loss/∂U₀")
