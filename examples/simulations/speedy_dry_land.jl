@@ -1,5 +1,6 @@
 using Terrarium
 
+using ArgParse
 using CUDA
 using Dates
 using Rasters, NCDatasets
@@ -9,6 +10,35 @@ using CairoMakie, GeoMakie
 
 import RingGrids
 import SpeedyWeather as Speedy
+
+include(joinpath(@__DIR__, "speedy_land_animation.jl"))
+
+# Command-line options, only parsed when the script is run directly (e.g. `--days 10`);
+# otherwise (e.g. when it is `include`d) the defaults are used.
+settings = ArgParseSettings()
+@add_arg_table! settings begin
+    "--days"
+    help = "length of the simulation in days"
+    arg_type = Int
+    default = 30
+    "--snapshot-interval"
+    help = "simulated time between animation frames in minutes; must divide one day"
+    arg_type = Int
+    default = 60
+    "--spinup-days"
+    help = "number of days at the start of the simulation left out of the animation"
+    arg_type = Int
+    default = 1
+    "--framerate"
+    help = "frames per second of the animation"
+    arg_type = Int
+    default = 24
+end
+run_as_script = abspath(PROGRAM_FILE) == @__FILE__
+cli_args = run_as_script ? ARGS : String[]
+options = parse_args(cli_args, settings)
+snapshot_interval = Minute(options["snapshot-interval"])
+@assert Day(1) % snapshot_interval == Minute(0) "The snapshot interval must divide one day"
 
 # Choose architecture based on available hardware
 arch = CUDA.functional() ? GPU() : CPU()
@@ -53,9 +83,17 @@ primitive_dry_coupled = Speedy.PrimitiveDryModel(
 )
 Speedy.add!(primitive_dry_coupled, Speedy.OutputVariables.SoilTemperature())
 
+# Record the surface air temperature and the top-layer soil temperature for the animation
+sample_temperatures(vars, model) = (;
+    air_temperature = Array(vars.parameterizations.surface_air_temperature.data),
+    soil_temperature = Array(interior(vars.prognostic.land.terrarium.state.temperature)[:, 1, end]),
+)
+recorder = SnapshotRecorder(sample_temperatures; interval = snapshot_interval)
+Speedy.add!(primitive_dry_coupled, :snapshots => recorder)
+
 # Run the coupled simulation
 sim_coupled = Speedy.initialize!(primitive_dry_coupled)
-period = Day(2)
+period = Day(options["days"])
 @info "Running simulation for $period"
 @time Speedy.run!(sim_coupled, period = period, output = true)
 
@@ -89,3 +127,22 @@ f = interior(land_state.liquid_water_fraction)[2000, 1, :]
 zs = znodes(land_state.temperature)
 Makie.scatterlines(T[(end - 15):end], zs[(end - 15):end])
 Makie.scatterlines(f, zs)
+
+# Animate the deviation of the surface air and top-layer soil temperatures from their centered daily
+# means. This is a dry rocky planet (land everywhere); the coastlines are only for orientation.
+snapshots_per_day = Day(1) ÷ snapshot_interval
+air_anomaly, valid = centered_daily_anomaly(snapshot_matrix(recorder, :air_temperature), snapshots_per_day)
+soil_anomaly, _ = centered_daily_anomaly(snapshot_matrix(recorder, :soil_temperature), snapshots_per_day)
+times = recorder.times[valid]
+frames = findall(>=(first(recorder.times) + Day(options["spinup-days"])), times)
+lon, lat, air_values = to_lonlat(air_anomaly[:, frames], ring_grid)
+_, _, soil_values = land_to_lonlat(soil_anomaly[:, frames], grid)
+anomaly = "deviation from daily mean"
+panels = reshape(
+    [
+        (title = "Surface air temperature, $anomaly (K)", values = air_values, colormap = Reverse(:RdBu), label = "K"),
+        (title = "Soil temperature, top layer, $anomaly (K)", values = soil_values, colormap = Reverse(:RdBu), label = "K"),
+    ], 2, 1
+)
+plots_dir = mkpath("plots")
+animate_panels(joinpath(plots_dir, "speedy_dry_land_temperature.mp4"), lon, lat, times[frames], panels; framerate = options["framerate"])

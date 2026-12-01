@@ -1,5 +1,6 @@
 using Terrarium
 
+using ArgParse
 using CUDA
 using Dates
 using NumericalEarth
@@ -13,6 +14,35 @@ using CairoMakie, GeoMakie
 
 import RingGrids
 import SpeedyWeather as Speedy
+
+include(joinpath(@__DIR__, "speedy_land_animation.jl"))
+
+# Command-line options, only parsed when the script is run directly (e.g. `--days 10`);
+# otherwise (e.g. when it is `include`d) the defaults are used.
+settings = ArgParseSettings()
+@add_arg_table! settings begin
+    "--days"
+    help = "length of the simulation in days"
+    arg_type = Int
+    default = 30
+    "--snapshot-interval"
+    help = "simulated time between animation frames in minutes; must divide one day"
+    arg_type = Int
+    default = 60
+    "--spinup-days"
+    help = "number of days at the start of the simulation left out of the animation"
+    arg_type = Int
+    default = 1
+    "--framerate"
+    help = "frames per second of the animation"
+    arg_type = Int
+    default = 24
+end
+run_as_script = abspath(PROGRAM_FILE) == @__FILE__
+cli_args = run_as_script ? ARGS : String[]
+options = parse_args(cli_args, settings)
+snapshot_interval = Minute(options["snapshot-interval"])
+@assert Day(1) % snapshot_interval == Minute(0) "The snapshot interval must divide one day"
 
 # Choose architecture based on available hardware
 arch = CUDA.functional() ? GPU() : CPU()
@@ -148,6 +178,20 @@ Speedy.add!(
     Speedy.OutputVariables.Terrarium(terrarium_model, :gross_primary_production),
 )
 
+# Record the surface air temperature, the specific humidity in the lowest atmospheric layer, the top-layer
+# soil temperature, and the latent heat flux for the animation
+function sample_surface(vars, model)
+    land_state = vars.prognostic.land.terrarium.state
+    return (;
+        air_temperature = Array(vars.parameterizations.surface_air_temperature.data),
+        humidity = Array(vars.grid.humidity.data[:, end, 1]),
+        soil_temperature = Array(interior(land_state.temperature)[:, 1, end]),
+        latent_heat_flux = Array(interior(land_state.latent_heat_flux)[:, 1, 1]),
+    )
+end
+recorder = SnapshotRecorder(sample_surface; interval = snapshot_interval)
+Speedy.add!(primitive_wet_coupled, :snapshots => recorder)
+
 # Initialize the coupled simulation
 @info "Initializing coupled simulation"
 sim_coupled = @time Speedy.initialize!(primitive_wet_coupled; time = initial_date)
@@ -169,7 +213,7 @@ plot_land_field(land_state.horizon1.sand_fraction)
 plot_land_field(land_state.leaf_area_index)
 
 # Looks good! Let's run it!
-period = Year(1)
+period = Day(options["days"])
 @info "Running simulation for $period"
 @time Speedy.run!(sim_coupled; period, output = true);
 
@@ -208,3 +252,26 @@ zs = on_architecture(CPU(), znodes(land_state.temperature))
 Makie.scatterlines(T, zs)
 Makie.scatterlines(sat, zs)
 Makie.scatterlines(f, zs)
+
+# Animate the deviation of the atmospheric (top row) and land (bottom row) surface fields from their
+# centered daily means, which highlights the diurnal cycle and the land-atmosphere coupling.
+snapshots_per_day = Day(1) ÷ snapshot_interval
+air_anomaly, valid = centered_daily_anomaly(snapshot_matrix(recorder, :air_temperature), snapshots_per_day)
+humidity_anomaly, _ = centered_daily_anomaly(snapshot_matrix(recorder, :humidity), snapshots_per_day)
+soil_anomaly, _ = centered_daily_anomaly(snapshot_matrix(recorder, :soil_temperature), snapshots_per_day)
+latent_anomaly, _ = centered_daily_anomaly(snapshot_matrix(recorder, :latent_heat_flux), snapshots_per_day)
+times = recorder.times[valid]
+frames = findall(>=(first(recorder.times) + Day(options["spinup-days"])), times)
+lon, lat, air_values = to_lonlat(air_anomaly[:, frames], ring_grid)
+_, _, humidity_values = to_lonlat(humidity_anomaly[:, frames], ring_grid)
+_, _, soil_values = land_to_lonlat(soil_anomaly[:, frames], land_grid)
+_, _, latent_values = land_to_lonlat(latent_anomaly[:, frames], land_grid)
+anomaly = "deviation from daily mean"
+temperature_colormap = Reverse(:RdBu)
+moisture_colormap = :BrBG # brown drier, green moister
+panels = [
+    (title = "Surface air temperature, $anomaly (K)", values = air_values, colormap = temperature_colormap, label = "K") (title = "Specific humidity, lowest layer, $anomaly (kg kg⁻¹)", values = humidity_values, colormap = moisture_colormap, label = "kg kg⁻¹");
+    (title = "Soil temperature, top layer, $anomaly (K)", values = soil_values, colormap = temperature_colormap, label = "K") (title = "Latent heat flux, $anomaly (W m⁻²)", values = latent_values, colormap = moisture_colormap, label = "W m⁻²")
+]
+plots_dir = mkpath("plots")
+animate_panels(joinpath(plots_dir, "speedy_wet_land_atmosphere_land.mp4"), lon, lat, times[frames], panels; framerate = options["framerate"])
