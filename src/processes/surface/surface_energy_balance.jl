@@ -180,13 +180,13 @@ kernel evaluated on that tile.
 @inline function compute_auxiliary!(
         state, grid,
         seb::SurfaceEnergyBalance,
+        soil::Optional{AbstractSoil} = nothing,
         vegetation::Optional{AbstractVegetation} = nothing,
         snow::Optional{AbstractSnow} = nothing,
-        soil::Optional{AbstractSoil} = nothing,
         args...
     )
-    # diagnose the (optionally snow-, vegetation-, and soil-moisture-aware) albedo
-    compute_auxiliary!(state, grid, seb.albedo, vegetation, snow, soil)
+    # diagnose the (optionally soil-moisture-, vegetation-, and snow-aware) albedo
+    compute_auxiliary!(state, grid, seb.albedo, soil, vegetation, snow)
     return nothing
 end
 
@@ -218,12 +218,12 @@ The prescribed surface energy balance is not split into tiles, so only the grid-
 @inline function compute_auxiliary!(
         state, grid,
         seb::PrescribedSurfaceEnergyBalance,
+        soil::Optional{AbstractSoil},
         vegetation::Optional{AbstractVegetation},
         snow::AbstractSnow,
-        soil::Optional{AbstractSoil} = nothing,
         args...
     )
-    compute_auxiliary!(state, grid, seb.albedo, vegetation, snow, soil)
+    compute_auxiliary!(state, grid, seb.albedo, soil, vegetation, snow)
     return nothing
 end
 

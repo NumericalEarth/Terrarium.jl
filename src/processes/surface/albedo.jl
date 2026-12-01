@@ -173,9 +173,9 @@ configurations without snow; it is not weighted by a snow-covered area fraction,
         i, j, grid, fields,
         ::SnowFree,
         albedo::DiagnosticAlbedo{NF},
+        soil::Optional{AbstractSoil},
         vegetation::Optional{AbstractVegetation},
         snow::Optional{AbstractSnow},
-        soil::Optional{AbstractSoil} = nothing,
         args...
     ) where {NF}
     α₀ = compute_ground_albedo(i, j, grid, fields, albedo, soil)
@@ -196,16 +196,16 @@ component. Snow is assumed to bury the vegetation, so the snow-covered bare and 
 same snow albedo and emissivity.
 
 This is the method for the snow-covered tile ([`SnowCovered`](@ref)); it is not weighted by the snow-covered
-area fraction. The
-`vegetation` and `soil` arguments are accepted for a uniform call signature and are not used.
+area fraction. The `vegetation` and `soil` arguments are accepted for a uniform call signature and are not
+used.
 """
 @propagate_inbounds function compute_albedo(
         i, j, grid, fields,
         ::SnowCovered,
         albedo::DiagnosticAlbedo{NF},
+        soil::Optional{AbstractSoil},
         vegetation::Optional{AbstractVegetation},
         snow::AbstractSnow,
-        soil::Optional{AbstractSoil} = nothing,
         args...
     ) where {NF}
     α_snow = compute_albedo(i, j, grid, fields, snow)
@@ -224,15 +224,15 @@ are weighted by the snow-covered area fraction
 @propagate_inbounds function compute_albedo(
         i, j, grid, fields,
         albedo::DiagnosticAlbedo{NF},
+        soil::Optional{AbstractSoil},
         vegetation::Optional{AbstractVegetation},
         snow::AbstractSnow,
-        soil::Optional{AbstractSoil} = nothing,
         args...
     ) where {NF}
     # Blend the tile values by the snow-covered area fraction
     f_snow = snow_cover_fraction(i, j, grid, fields, snow)
-    α_sf, ϵ_sf = compute_albedo(i, j, grid, fields, SnowFree(), albedo, vegetation, snow, soil)
-    α_sn, ϵ_sn = compute_albedo(i, j, grid, fields, SnowCovered(), albedo, vegetation, snow, soil)
+    α_sf, ϵ_sf = compute_albedo(i, j, grid, fields, SnowFree(), albedo, soil, vegetation, snow)
+    α_sn, ϵ_sn = compute_albedo(i, j, grid, fields, SnowCovered(), albedo, soil, vegetation, snow)
     α_eff = (1 - f_snow) * α_sf + f_snow * α_sn
     ϵ_eff = (1 - f_snow) * ϵ_sf + f_snow * ϵ_sn
     return α_eff, ϵ_eff
@@ -247,11 +247,11 @@ values ([`SnowFree`](@ref)).
 @propagate_inbounds compute_albedo(
     i, j, grid, fields,
     albedo::DiagnosticAlbedo,
+    soil::Optional{AbstractSoil},
     vegetation::Optional{AbstractVegetation},
     snow::Nothing,
-    soil::Optional{AbstractSoil} = nothing,
     args...
-) = compute_albedo(i, j, grid, fields, SnowFree(), albedo, vegetation, snow, soil)
+) = compute_albedo(i, j, grid, fields, SnowFree(), albedo, soil, vegetation, snow)
 
 """
     $TYPEDSIGNATURES
@@ -262,12 +262,12 @@ auxiliary output fields `out`.
 @propagate_inbounds function compute_albedo!(
         out, i, j, grid, fields,
         albedo::DiagnosticAlbedo,
+        soil::Optional{AbstractSoil},
         vegetation::Optional{AbstractVegetation},
         snow::Optional{AbstractSnow},
-        soil::Optional{AbstractSoil} = nothing,
         args...
     )
-    α, ϵ = compute_albedo(i, j, grid, fields, albedo, vegetation, snow, soil)
+    α, ϵ = compute_albedo(i, j, grid, fields, albedo, soil, vegetation, snow)
     out.albedo[i, j, end] = α
     out.emissivity[i, j, end] = ϵ
     return nothing

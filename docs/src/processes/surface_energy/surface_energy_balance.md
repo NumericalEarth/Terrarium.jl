@@ -105,9 +105,9 @@ The [`PrescribedSurfaceEnergyBalance`](@ref) is not tiled: the coupler owns the 
 ## Process interface
 
 ```@docs; canonical = false
-compute_auxiliary!(state, grid, seb::SurfaceEnergyBalance, vegetation::Optional{AbstractVegetation}, snow::Optional{AbstractSnow}, soil::Optional{AbstractSoil}, args...)
-compute_auxiliary!(state, grid, seb::SurfaceEnergyBalance, vegetation::Optional{AbstractVegetation}, snow::AbstractSnow, soil::Optional{AbstractSoil}, args...)
-compute_auxiliary!(state, grid, seb::PrescribedSurfaceEnergyBalance, vegetation::Optional{AbstractVegetation}, snow::AbstractSnow, soil::Optional{AbstractSoil}, args...)
+compute_auxiliary!(state, grid, seb::SurfaceEnergyBalance, soil::Optional{AbstractSoil}, vegetation::Optional{AbstractVegetation}, snow::Optional{AbstractSnow}, args...)
+compute_auxiliary!(state, grid, seb::SurfaceEnergyBalance, soil::Optional{AbstractSoil}, vegetation::Optional{AbstractVegetation}, snow::AbstractSnow, args...)
+compute_auxiliary!(state, grid, seb::PrescribedSurfaceEnergyBalance, soil::Optional{AbstractSoil}, vegetation::Optional{AbstractVegetation}, snow::AbstractSnow, args...)
 initialize!(state, grid, seb::PrescribedSurfaceEnergyBalance, ::AbstractSnow)
 ```
 

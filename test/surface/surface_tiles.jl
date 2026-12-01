@@ -230,8 +230,8 @@ end
 
     @testset "albedo and emissivity" begin
         albedo = seb.albedo
-        α_sn, ϵ_sn = Terrarium.compute_albedo(1, 1, grid, state, SnowCovered(), albedo, vegetation, snow, soil)
-        α_sf, ϵ_sf = Terrarium.compute_albedo(1, 1, grid, state, SnowFree(), albedo, vegetation, snow, soil)
+        α_sn, ϵ_sn = Terrarium.compute_albedo(1, 1, grid, state, SnowCovered(), albedo, soil, vegetation, snow)
+        α_sf, ϵ_sf = Terrarium.compute_albedo(1, 1, grid, state, SnowFree(), albedo, soil, vegetation, snow)
         # snow tile: the snow albedo and emissivity alone
         @test α_sn == snow.albedo.snow_albedo
         @test ϵ_sn == snow.albedo.snow_emissivity
@@ -244,16 +244,16 @@ end
         @test α_sf ≈ (1 - f_veg) * α_bg + f_veg * α_veg
         @test ϵ_sf ≈ (1 - f_veg) * albedo.ground_emissivity + f_veg * ϵ_veg
         # the grid-cell values are the area-weighted blend, and the root fields keep them
-        α_cell, ϵ_cell = Terrarium.compute_albedo(1, 1, grid, state, albedo, vegetation, snow, soil)
+        α_cell, ϵ_cell = Terrarium.compute_albedo(1, 1, grid, state, albedo, soil, vegetation, snow)
         @test α_cell ≈ (1 - f) * α_sf + f * α_sn
         @test ϵ_cell ≈ (1 - f) * ϵ_sf + f * ϵ_sn
-        @test Terrarium.compute_albedo(1, 1, grid, state, albedo, vegetation, nothing, soil) == (α_sf, ϵ_sf)
+        @test Terrarium.compute_albedo(1, 1, grid, state, albedo, soil, vegetation, nothing) == (α_sf, ϵ_sf)
         # the tile namespaces hold the tile values
         @test state.snow_free.albedo[1, 1] ≈ α_sf
         @test state.snow_free.emissivity[1, 1] ≈ ϵ_sf
         @test state.snow.albedo[1, 1] == α_sn
         @test state.snow.emissivity[1, 1] == ϵ_sn
-        compute_auxiliary!(state, grid, albedo, vegetation, snow, soil)
+        compute_auxiliary!(state, grid, albedo, soil, vegetation, snow)
         @test state.albedo[1, 1] ≈ (1 - f) * α_sf + f * α_sn
         @test state.emissivity[1, 1] ≈ (1 - f) * ϵ_sf + f * ϵ_sn
         @test state.albedo[1, 1] ≈ (1 - f) * (1 - f_veg) * α_bg + (1 - f) * f_veg * α_veg + f * α_sn
