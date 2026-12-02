@@ -156,7 +156,7 @@ fig
 # sensitivity falls off by many orders of magnitude within the first metre — a single day of
 # surface forcing barely perturbs the deep soil — so we plot the magnitude on a log axis.
 
-zs = znodes(integrator.state.temperature)
+zs = on_architecture(CPU(), znodes(integrator.state.temperature))
 dU_depth = vec(sum(abs, dU[:, 1, :], dims = 1)) ./ size(dU, 1)
 ## floor at a tiny fraction of the maximum so the log axis is well-defined without flattening the
 ## many-orders-of-magnitude decay with depth (values span ~1e-12 at the surface to ~1e-26 deep).
@@ -328,7 +328,7 @@ println("mean(∂T/∂κ_mineral map) = $(mean(dTdκ))   (reverse-mode scalar: $
 # signed — raising ``\kappa_\text{mineral}`` warms some columns and cools others depending on the local
 # thermal gradient and how close the soil sits to the freezing point — so we use a diverging colormap
 # centered at zero.
-zs = znodes(fwd_integrator.state.temperature)
+zs = on_architecture(CPU(), znodes(fwd_integrator.state.temperature))
 k_plot = argmin(abs.(zs .+ 0.5f0))                          # layer nearest 0.5 m depth
 cpu_grid = on_architecture(CPU(), grid)
 dTdκ_ring = RingGrids.Field(dTdκ[:, 1, :], cpu_grid)
