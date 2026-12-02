@@ -76,6 +76,35 @@ using Test
         @test all(state.tendencies.snow_energy .< 0)  # cold snow carries negative enthalpy in, not zero
     end
 
+    @testset "rain on snow advects sensible heat relative to 0°C" begin
+        # Regression test: the precipitation heat must be measured from the freezing point in °C, not from a
+        # temperature in Kelvin, which made every rain on snow arrive at about 273 °C.
+        state = fresh_state()
+        set!(state.snow_water_equivalent, W0)
+        set!(state.snow_temperature, NF(-5))
+        Terrarium.initialize!(state, model.grid, snow, constants)
+        R = NF(2.0e-8)
+        T_air = NF(3)
+        set!(state.rainfall, R)
+        set!(state.air_temperature, T_air)
+        step_tendencies!(state)
+        c_w = constants.thermodynamics.specific_heat_capacity_liquid_water
+        f = state.snow_cover_fraction[1, 1, 1]
+        @test all(state.tendencies.snow_energy .≈ ρ_w * f * R * c_w * T_air)
+    end
+
+    @testset "snowfall above 0°C carries no positive sensible heat" begin
+        state = fresh_state()
+        set!(state.snow_water_equivalent, W0)
+        set!(state.snow_temperature, NF(-5))
+        Terrarium.initialize!(state, model.grid, snow, constants)
+        P_s = NF(1.0e-6)
+        set!(state.snowfall, P_s)
+        set!(state.air_temperature, NF(0.5))
+        step_tendencies!(state)
+        @test all(state.tendencies.snow_energy .≈ -ρ_w * P_s * L_f)
+    end
+
     @testset "fully melted pack drains (SWE + energy decrease)" begin
         state = fresh_state()
         set!(state.snow_water_equivalent, W0)
