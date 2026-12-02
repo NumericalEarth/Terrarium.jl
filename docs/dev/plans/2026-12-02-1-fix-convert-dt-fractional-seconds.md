@@ -1,6 +1,6 @@
 # Fix `convert_dt` for periods with fractional seconds
 
-> Status: **in progress**. Approved; implementation in progress.
+> Status: **completed**. Implemented; the utilities test file and the full test suite pass, and the draft doc build reports only network-related errors.
 
 Date of initial draft: 2026-12-02
 
