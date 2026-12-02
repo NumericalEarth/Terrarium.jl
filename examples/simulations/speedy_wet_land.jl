@@ -1,11 +1,13 @@
 using Terrarium
 
+using ArgParse
 using CUDA
 using Dates
 using NumericalEarth
 using NumericalEarth.DataWrangling
 using NumericalEarth.DataWrangling.SoilGrids
 using Oceananigans.Units: day
+using Oceananigans.OutputReaders: Cyclical
 using Rasters, NCDatasets
 using Statistics
 
@@ -14,12 +16,56 @@ using CairoMakie, GeoMakie
 import RingGrids
 import SpeedyWeather as Speedy
 
-# Choose architecture based on available hardware
-arch = CUDA.functional() ? GPU() : CPU()
+include(joinpath(@__DIR__, "speedy_land_animation.jl"))
+
+# Command-line options, only parsed when the script is run directly (e.g. `--days 10`);
+# otherwise (e.g. when it is `include`d) the defaults are used.
+settings = ArgParseSettings()
+@add_arg_table! settings begin
+    "--start-date"
+    help = "start date of the simulation (yyyy-mm-dd)"
+    default = "2024-05-01"
+    "--arch"
+    help = "architecture to run on: cpu or gpu (default: gpu if CUDA is functional, otherwise cpu)"
+    range_tester = in(("cpu", "gpu"))
+    "--truncation"
+    help = "spectral truncation of the atmosphere (default: 128 on the GPU, 32 on the CPU)"
+    arg_type = Int
+    "--days"
+    help = "length of the simulation in days"
+    arg_type = Int
+    default = 60
+    "--snapshot-interval"
+    help = "simulated time between animation frames in minutes; must divide one day"
+    arg_type = Int
+    default = 60
+    "--spinup-days"
+    help = "number of days at the start of the simulation left out of the animation as spin-up"
+    arg_type = Int
+    default = 30
+    "--framerate"
+    help = "frames per second of the animation"
+    arg_type = Int
+    default = 18
+end
+run_as_script = abspath(PROGRAM_FILE) == @__FILE__
+cli_args = run_as_script ? ARGS : String[]
+options = parse_args(cli_args, settings)
+initial_date = DateTime(options["start-date"])
+snapshot_interval = Minute(options["snapshot-interval"])
+@assert Day(1) % snapshot_interval == Minute(0) "The snapshot interval must divide one day"
+
+# Choose the architecture from the command line, or based on available hardware, and the spectral
+# truncation of the atmosphere from the command line, or based on the architecture
+arch_name = something(options["arch"], CUDA.functional() ? "gpu" : "cpu")
+arch_name == "gpu" && !CUDA.functional() && error("--arch gpu was requested, but CUDA is not functional")
+arch = arch_name == "gpu" ? GPU() : CPU()
+truncation = something(options["truncation"], arch isa GPU ? 128 : 32)
+@info "Running on $arch at T$truncation"
 
 # Build the SpeedyWeather ring + spectral grid
 speedy_arch = RingGrids.Architectures.architecture(arch)
-spectral_grid = Speedy.SpectralGrid(truncation = 64, architecture = speedy_arch)
+spectral_grid = Speedy.SpectralGrid(; truncation, architecture = speedy_arch)
 ring_grid = spectral_grid.grid
 
 # Here we declare some plotting helpers that ensure all Fields/arrays are transferred to CPU before attempting to plot:
@@ -42,7 +88,12 @@ Makie.heatmap(on_architecture(CPU(), land_sea_mask.land_fraction))
 land_grid = ColumnRingGrid(arch, Float32, ExponentialSpacing(; N = Nz), land_sea_mask.land_fraction .> 0)
 porosity = SoilPorositySURFEX(eltype(land_grid))
 strat = SoilGridsStratigraphy(eltype(land_grid); porosity)
-soil = SoilEnergyWaterCarbon(eltype(land_grid); strat)
+# Brooks–Corey retention curve with λ = 0.2 and an air-entry suction of 1 cm: with the sandy loam default
+# (air-entry suction 21.8 cm), the very dry cells of the soil moisture climatology used for the initial
+# conditions below reach matric potentials that make the first implicit steps of the Richards equation diverge
+hydraulic_properties = SoilHydraulicsSURFEX(eltype(land_grid); swrc = BrooksCorey(λ = 0.2, ψₛ = 0.01u"m"))
+hydrology = SoilHydrology(eltype(land_grid), RichardsEq(); hydraulic_properties)
+soil = SoilEnergyWaterCarbon(eltype(land_grid); strat, hydrology)
 vegetation = PrescribedVegetation(eltype(land_grid))
 surface_energy_balance = SurfaceEnergyBalance(eltype(land_grid); albedo = DiagnosticAlbedo(eltype(land_grid)))
 
@@ -75,35 +126,75 @@ plot_speedy_field(mean_lst)
 # data with the inputs rather than in the (grid-agnostic) model.
 T₀_source = InputSource(land_grid, mean_lst; name = :initial_surface_temperature, domain = Terrarium.Ground(), units = u"°C")
 energy_initializer = QuasiThermalSteadyState(Float32; Qgeo = 0.05f0)
-initializer = SoilInitializer(eltype(land_grid); energy = energy_initializer, hydrology = DefaultInitializer(eltype(land_grid)))
+
+# Initial soil moisture above the water table is given by the mean annual volumetric water content (m³/m³) of the
+# root-zone layer of SpeedyWeather's monthly soil moisture climatology, which is converted to saturation using the
+# porosity of each soil layer; the soil below the water table (5 m depth by default) is fully saturated.
+swl_climatology = RingGrids.get_asset(
+    "data/boundary_conditions/soil_moisture.nc";
+    from_assets = true,
+    name = "swl2",
+    ArrayType = RingGrids.FullGaussianField,
+    FileFormat = NCDataset,
+    output_grid = on_architecture(CPU(), ring_grid),
+)
+mean_vwc = RingGrids.Field(on_architecture(CPU(), ring_grid))
+mean_vwc.data .= vec(mean(swl_climatology.data, dims = 2))
+
+# As for the temperature, the climatology is undefined for some coastal columns, for which we fall back to the
+# global median water content.
+missing_vwc = .!isfinite.(mean_vwc.data)
+mean_vwc.data[missing_vwc] .= median(filter(isfinite, mean_vwc.data))
+plot_speedy_field(mean_vwc)
+
+vwc_source = InputSource(land_grid, mean_vwc; name = :vadose_zone_saturation, domain = Terrarium.Ground())
+hydrology_initializer = SaturationWaterTable(Float32; vadose_zone_saturation = VolumetricWaterContent(0.25f0))
+initializer = SoilInitializer(eltype(land_grid); energy = energy_initializer, hydrology = hydrology_initializer)
 terrarium_model = Terrarium.LandModel(land_grid; vegetation, soil, surface_energy_balance, initializer)
 
 # Prepare the input sources: first the SoilGrids data, then the LAI data for prescribed vegetation.
-initial_date = DateTime(2024)
+# The LAI is a day-of-year climatology, so we repeat it cyclically, with times counted from January 1st of the start year.
 soilgrids_inputs = InputSources(SoilGrids2(grid_type = SoilGrids.Clenshaw10km), land_grid)
-lai_highveg_fts = FieldTimeSeries(lai_highveg_daily, land_grid, 0.0:1day:365day)
-lai_inputs = InputSource(lai_highveg_fts, name = :leaf_area_index, reftime = Speedy.DEFAULT_DATE; domain = Terrarium.Canopy())
-inputs = InputSources(T₀_source, lai_inputs, soilgrids_inputs.sources...) # combine input sources
+lai_highveg_fts = FieldTimeSeries(lai_highveg_daily, land_grid, 0.0:1day:365day; time_indexing = Cyclical())
+lai_inputs = InputSource(lai_highveg_fts, name = :leaf_area_index, reftime = DateTime(year(initial_date)); domain = Terrarium.Canopy())
+inputs = InputSources(T₀_source, vwc_source, lai_inputs, soilgrids_inputs.sources...) # combine input sources
 
-# Here we set the remaining initial conditions for the soil
-initializers = (
-    saturation_water_ice = 1.0, # fully saturated soil everywhere
+# The ice sheets (Antarctica and Greenland) are represented as a deep, permanent snowpack. SpeedyWeather's
+# snow-free surface albedo climatology assigns a constant albedo of 0.48 to land ice, well above that of any
+# ice-free land (the Sahara reaches about 0.38), which gives the ice sheet mask. Everywhere else, the snow
+# cover starts from zero.
+albedo_climatology = RingGrids.get_asset(
+    "data/boundary_conditions/albedo.nc";
+    from_assets = true,
+    name = "alb",
+    ArrayType = RingGrids.FullGaussianField,
+    FileFormat = NCDataset,
+    output_grid = on_architecture(CPU(), ring_grid),
 )
+ice_sheet_snow_water_equivalent = 0.5f0 # (m)
+initial_snow_water_equivalent = RingGrids.Field(on_architecture(CPU(), ring_grid))
+is_ice_sheet = (on_architecture(CPU(), land_sea_mask.land_fraction).data .> 0.5) .& (albedo_climatology.data .>= 0.45f0)
+initial_snow_water_equivalent.data .= ice_sheet_snow_water_equivalent .* is_ice_sheet
+initializers = (snow_water_equivalent = Field(initial_snow_water_equivalent, land_grid),)
 
-# Atmospheric time stepping. SpeedyWeather advances the land model over each atmospheric time step, in
-# `div(Δt_atmosphere, Δt_land)` steps of `Δt_land`, so the land time step must divide the atmospheric one
-# for the land clock to keep up with the atmosphere. We give the land model the atmospheric time step
-# itself: one land step per atmospheric step. `Leapfrog` recomputes its time step when the model is
-# initialized, adjusted so that it divides the output interval, so we compute that final value here.
+# Atmospheric time stepping. SpeedyWeather advances the land model over each atmospheric time step in the
+# fewest equal sub-steps that are no longer than an optional land time step `Δt`. Without one, as here, the
+# land takes exactly one step per atmospheric step, so both always use the same time step.
+# SpeedyWeather scales `Δt_at_T32` linearly with the truncation and then adjusts it so that it divides the output
+# interval, which can give time steps (and `Leapfrog` half steps at the start) of fractional seconds. These currently
+# break the time lookup of Terrarium input time series (`convert_dt` from `Millisecond` to `Second`), so we choose the
+# longest time step no longer than 15 min at T32, scaled to the truncation, that is an even number of seconds, divides
+# the output interval, and corresponds to a whole number of seconds at T32, which SpeedyWeather then keeps exactly.
+# This workaround can be dropped once `convert_dt` handles fractional seconds.
+function whole_second_Δt_at_T32(truncation, output_interval; Δt_at_T32 = Minute(15))
+    interval = Dates.value(Second(output_interval))
+    Δt_max = Dates.value(Second(Δt_at_T32)) * 32 / truncation
+    candidates = [Δt for Δt in 2:2:interval if interval % Δt == 0 && Δt <= Δt_max && Δt * truncation % 32 == 0]
+    isempty(candidates) && error("No whole-second time step found for T$truncation and an output interval of $output_interval")
+    return Second(maximum(candidates) * truncation ÷ 32)
+end
 output_interval = Hour(4)
-time_stepping = Speedy.Leapfrog(spectral_grid, Δt_at_T32 = Minute(15))
-Δt = Second(
-    Speedy.get_Δt_millisec(
-        time_stepping.Δt_at_T32, spectral_grid.truncation, Speedy.DEFAULT_RADIUS,
-        time_stepping.adjust_with_output, output_interval,
-    )
-)
-@info "Atmosphere and land time step: $Δt"
+time_stepping = Speedy.Leapfrog(spectral_grid, Δt_at_T32 = whole_second_Δt_at_T32(truncation, output_interval))
 
 # Wrap the Terrarium model as a SpeedyWeather land component
 land = Speedy.LandModel(
@@ -111,7 +202,6 @@ land = Speedy.LandModel(
     terrarium_model;
     inputs,
     initializers,
-    Δt,
 )
 
 # Build the coupled PrimitiveWetModel
@@ -148,12 +238,24 @@ Speedy.add!(
     Speedy.OutputVariables.Terrarium(terrarium_model, :gross_primary_production),
 )
 
+# Record the surface air temperature, the specific humidity in the lowest atmospheric layer, the top-layer
+# soil temperature, and the latent heat flux for the animation
+function sample_surface(vars, model)
+    land_state = vars.prognostic.land.terrarium.state
+    return (;
+        air_temperature = Array(vars.parameterizations.surface_air_temperature.data),
+        humidity = Array(vars.grid.humidity.data[:, end, 1]),
+        soil_temperature = Array(interior(land_state.temperature)[:, 1, end]),
+        latent_heat_flux = Array(interior(land_state.latent_heat_flux)[:, 1, 1]),
+    )
+end
+recorder = SnapshotRecorder(sample_surface; interval = snapshot_interval)
+Speedy.add!(primitive_wet_coupled, :snapshots => recorder)
+
 # Initialize the coupled simulation
 @info "Initializing coupled simulation"
 sim_coupled = @time Speedy.initialize!(primitive_wet_coupled; time = initial_date)
-# the atmosphere uses the time step we gave the land model
-# TODO: make this automatic
-@assert Second(primitive_wet_coupled.time_stepping.Δt_millisec) == land.Δt
+@info "Atmosphere and land time step: $(primitive_wet_coupled.time_stepping.Δt_millisec)"
 
 # The Terrarium state lives inside SpeedyWeather's Variables tree.
 land_state = sim_coupled.variables.prognostic.land.terrarium.state
@@ -169,7 +271,7 @@ plot_land_field(land_state.horizon1.sand_fraction)
 plot_land_field(land_state.leaf_area_index)
 
 # Looks good! Let's run it!
-period = Year(1)
+period = Day(options["days"])
 @info "Running simulation for $period"
 @time Speedy.run!(sim_coupled; period, output = true);
 
@@ -208,3 +310,26 @@ zs = on_architecture(CPU(), znodes(land_state.temperature))
 Makie.scatterlines(T, zs)
 Makie.scatterlines(sat, zs)
 Makie.scatterlines(f, zs)
+
+# Animate the deviation of the atmospheric (top row) and land (bottom row) surface fields from their
+# centered daily means, which highlights the diurnal cycle and the land-atmosphere coupling.
+snapshots_per_day = Day(1) ÷ snapshot_interval
+air_anomaly, valid = centered_daily_anomaly(snapshot_matrix(recorder, :air_temperature), snapshots_per_day)
+humidity_anomaly, _ = centered_daily_anomaly(snapshot_matrix(recorder, :humidity), snapshots_per_day)
+soil_anomaly, _ = centered_daily_anomaly(snapshot_matrix(recorder, :soil_temperature), snapshots_per_day)
+latent_anomaly, _ = centered_daily_anomaly(snapshot_matrix(recorder, :latent_heat_flux), snapshots_per_day)
+times = recorder.times[valid]
+frames = findall(>=(first(recorder.times) + Day(options["spinup-days"])), times)
+lon, lat, air_values = to_lonlat(air_anomaly[:, frames], ring_grid)
+_, _, humidity_values = to_lonlat(humidity_anomaly[:, frames], ring_grid)
+_, _, soil_values = land_to_lonlat(soil_anomaly[:, frames], land_grid)
+_, _, latent_values = land_to_lonlat(latent_anomaly[:, frames], land_grid)
+anomaly = "deviation from daily mean"
+temperature_colormap = Reverse(:RdBu)
+moisture_colormap = :BrBG # brown drier, green moister
+panels = [
+    (title = "Surface air temperature, $anomaly (K)", values = air_values, colormap = temperature_colormap, label = "K") (title = "Specific humidity, lowest layer, $anomaly (kg kg⁻¹)", values = humidity_values, colormap = moisture_colormap, label = "kg kg⁻¹");
+    (title = "Soil temperature, top layer, $anomaly (K)", values = soil_values, colormap = temperature_colormap, label = "K") (title = "Latent heat flux, $anomaly (W m⁻²)", values = latent_values, colormap = moisture_colormap, label = "W m⁻²")
+]
+plots_dir = mkpath("plots")
+animate_panels(joinpath(plots_dir, "speedy_wet_land_atmosphere_land_T$(truncation).mp4"), lon, lat, times[frames], panels; framerate = options["framerate"])
