@@ -80,6 +80,10 @@ end
     @test convert_dt(Second, 1.0) == Second(1)
     @test convert_dt(Hour, Second(Δt)) == Hour(24)
     @test_throws InexactError convert_dt(Second, 1.5) == Second(1.5)
+    @test convert_dt(Float64, Millisecond(1500)) == 1.5
+    @test convert_dt(Float32, Millisecond(112_500)) == 112.5f0
+    @test convert_dt(Float64, Month(1)) == 30 * 24 * 3600
+    @test timestamp(Float64, reftime, reftime + Millisecond(10_454_512_500)) == 10_454_512.5
 
     # timestamp
     @test timestamp(DateTime, reftime, Δt) == reftime + Second(Δt)
