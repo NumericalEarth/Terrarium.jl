@@ -157,4 +157,4 @@ panels = reshape(
     ], 2, 1
 )
 plots_dir = mkpath("plots")
-animate_panels(joinpath(plots_dir, "speedy_dry_land_temperature.mp4"), lon, lat, times[frames], panels; framerate = options["framerate"])
+animate_panels(joinpath(plots_dir, "speedy_dry_land_temperature_T$(truncation).mp4"), lon, lat, times[frames], panels; framerate = options["framerate"])

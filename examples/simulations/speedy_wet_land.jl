@@ -332,4 +332,4 @@ panels = [
     (title = "Soil temperature, top layer, $anomaly (K)", values = soil_values, colormap = temperature_colormap, label = "K") (title = "Latent heat flux, $anomaly (W m⁻²)", values = latent_values, colormap = moisture_colormap, label = "W m⁻²")
 ]
 plots_dir = mkpath("plots")
-animate_panels(joinpath(plots_dir, "speedy_wet_land_atmosphere_land.mp4"), lon, lat, times[frames], panels; framerate = options["framerate"])
+animate_panels(joinpath(plots_dir, "speedy_wet_land_atmosphere_land_T$(truncation).mp4"), lon, lat, times[frames], panels; framerate = options["framerate"])
