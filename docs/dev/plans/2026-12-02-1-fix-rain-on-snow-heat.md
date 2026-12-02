@@ -1,6 +1,6 @@
 # Fix the precipitation heat flux into the snowpack
 
-> Status: **in progress**. Fix and tests implemented; awaiting test results.
+> Status: **completed**. Fix and regression tests implemented; full test suite passes.
 
 Date of initial draft: 2026-12-02
 
@@ -74,4 +74,4 @@ None.
 
 1. 2026-12-02 (Claude Opus 5.5): use the freezing point `temperature_water_freeze` instead of `temperature_reference`, and fix the `ThermodynamicConstants` docstrings.
 
-> fIx hte docstring in thermodynamic constants and change to the freezing point
+> fIx the docstring in thermodynamic constants and change to the freezing point
