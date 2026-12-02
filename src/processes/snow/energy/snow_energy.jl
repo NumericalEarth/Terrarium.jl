@@ -1,21 +1,22 @@
 """
     $TYPEDSIGNATURES
 
-Advected heat flux [W/m²] carried into the snowpack by precipitation, relative to liquid water at 0 °C
-(the `U = 0` reference of the `FreeWater` enthalpy closure). Fresh snow `P_s` arrives as ice, which sits
-`L_sl` below the liquid reference, plus sensible heat for `T_air < 0`; rain-on-snow `R_on_snow` arrives as
-liquid carrying only its sensible heat for `T_air > 0`. The latent heat released when rain refreezes in a
-cold pack is captured implicitly by the enthalpy closure, so it is *not* added here (adding `L_sl` would
-double-count relative to the liquid-water reference).
+Advected heat flux [W/m²] carried into the snowpack by precipitation, relative to liquid water at the
+freezing point `T_f` = 0 °C (the `U = 0` reference of the `FreeWater` enthalpy closure), given the air
+temperature `T_air` in °C. Fresh snow `P_s` arrives as ice, which sits `L_sl` below the liquid reference,
+plus sensible heat for `T_air < T_f`; rain-on-snow `R_on_snow` arrives as liquid carrying only its sensible
+heat for `T_air > T_f`. The latent heat released when rain refreezes in a cold pack is captured implicitly
+by the enthalpy closure, so it is *not* added here (adding `L_sl` would double-count relative to the
+liquid-water reference).
 """
 @inline function compute_snow_precip_heat_flux(::AbstractSnow, constants::PhysicalConstants, P_s::NF, R_on_snow::NF, T_air::NF) where {NF}
     ρ_w = constants.material.density_water
     L_sl = constants.thermodynamics.latent_heat_fusion
     cp_i = constants.thermodynamics.specific_heat_capacity_ice
     cp_w = constants.thermodynamics.specific_heat_capacity_liquid_water
-    T_ref = constants.thermodynamics.temperature_reference
-    Q_snow = ρ_w * P_s * (cp_i * min(T_air, T_ref) - L_sl)
-    Q_rain = ρ_w * R_on_snow * cp_w * max(T_air, T_ref)
+    T_f = kelvin_to_celsius(constants.thermodynamics, constants.thermodynamics.temperature_water_freeze)
+    Q_snow = ρ_w * P_s * (cp_i * min(T_air, T_f) - L_sl)
+    Q_rain = ρ_w * R_on_snow * cp_w * max(T_air, T_f)
     Q_prcp = Q_snow + Q_rain
     return Q_prcp
 end
