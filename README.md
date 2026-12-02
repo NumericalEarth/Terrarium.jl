@@ -16,7 +16,7 @@
 
 Here is an [example](examples/simulations/speedy_wet_land.jl) of a global (idealized) land-atmosphere simulation using Terrarium coupled to [SpeedyWeather.jl](https://github.com/SpeedyWeather/SpeedyWeather.jl) at T128 (~1°) resolution:
 
-[![Speedy-Terrarium T128 simulation](speedy_wet_land_atmosphere_land_T128_thumbnail" src="https://github.com/user-attachments/assets/c02f4aff-619b-4294-9d8a-2c46b8139050)](https://github.com/user-attachments/assets/32f80b78-4d22-48d8-997c-920ea929b18f)
+[![Speedy-Terrarium T128 simulation](speedy_wet_land_atmosphere_land_T128_thumbnail" src="https://github.com/user-attachments/assets/c02f4aff-619b-4294-9d8a-2c46b8139050)](https://github.com/user-attachments/assets/71a3ab3e-44de-4810-a894-7cc07cb6f4bf)
 
 ## Models
 
