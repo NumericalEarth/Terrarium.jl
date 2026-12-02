@@ -46,7 +46,7 @@ settings = ArgParseSettings()
     "--framerate"
     help = "frames per second of the animation"
     arg_type = Int
-    default = 24
+    default = 18
 end
 run_as_script = abspath(PROGRAM_FILE) == @__FILE__
 cli_args = run_as_script ? ARGS : String[]
