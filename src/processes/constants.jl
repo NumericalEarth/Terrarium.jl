@@ -60,6 +60,10 @@ ThermodynamicConstants(::Type{NF}; kwargs...) where {NF} = ThermodynamicConstant
 
 Base.eltype(::ThermodynamicConstants{NF}) where {NF} = NF
 
+# Use the default positional `show` rather than the keyword-style `show` that Thermodynamics.jl (≥ v1.4)
+# defines for all `AbstractThermodynamicsParameters`, so that printing does not depend on the Thermodynamics version
+Base.show(io::IO, constants::ThermodynamicConstants) = Base.show_default(io, constants)
+
 # Material constants
 
 """

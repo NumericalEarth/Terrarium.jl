@@ -75,3 +75,7 @@ None.
 1. 2026-12-02 (Claude Opus 5.5): use the freezing point `temperature_water_freeze` instead of `temperature_reference`, and fix the `ThermodynamicConstants` docstrings.
 
 > fIx the docstring in thermodynamic constants and change to the freezing point
+
+2. 2026-12-02 (Claude Opus 5.5): add a `Base.show` method for `ThermodynamicConstants` that restores the default positional output, since Thermodynamics.jl v1.4 defines a keyword-style `show` for all `AbstractThermodynamicsParameters`, which broke the `constants.jl` doctests in the documentation build.
+
+> Add the show dispatch in the fix-rain-on-snow-heat worktree
