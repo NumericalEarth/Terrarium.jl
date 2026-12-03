@@ -1,6 +1,6 @@
 # Snow and snow-free surface tiles with a melting-point-limited snow skin
 
-> Status: **completed** except for the coupled SpeedyWeather GPU run and the GPU test run, which the user performs. Phases 1 to 5 are implemented on branch `bg/snow-surface-tiling`.
+> Status: **completed** Phases 1 to 5 and the follow-up canopy masking of the snow-tile albedo and lower default snow albedo (Rev 6) are implemented on branch `bg/snow-surface-tiling`.
 
 Date of initial draft: 2026-11-24
 
@@ -274,8 +274,11 @@ Verification beyond the tests:
 ## Known limitations
 
 - Both tiles share one aerodynamic resistance; snow and snow-free roughness lengths are not distinguished.
-- Snow fully buries the vegetation in the snow tile; there is no canopy snow or snow under a canopy.
+- Snow fully buries the vegetation in the snow tile for evapotranspiration; there is no canopy snow or snow under a canopy.
+  For the albedo, the canopy masks the snow over the vegetated fraction since Rev 6, an interim measure: short vegetation that snow would bury also masks it, and the shortwave absorbed by the canopy over snow enters the energy balance of the snow-covered tile (and thus the snowmelt) rather than a canopy energy balance (`TODO` in `compute_albedo` for `SnowCovered`).
 - The snow albedo stays constant (`ConstantSnowAlbedo`); albedo aging is separate future work and would further increase melt.
+  Since Rev 6 the default is 0.7, an effective value for aged and melting snow rather than the fresh-snow value 0.8.
+- Snow still persists through the summer in the high Arctic of the coupled SpeedyWeather runs (Rev 6): with the canopy masking and a snow albedo of 0.7, 524 of 2456 seasonal land points north of 40° N keep more than 10 mm SWE on 31 August of the first year, 347 of them north of 70° N, where the June to August air at these points averages −4.9 °C; the mean SWE north of 40° N on 31 August still grows by about 13 mm from the first year to the second.
 - The tile skin temperatures are diagnostic roots, not prognostic states, so a newly snow-covered area has no thermal memory of its own; this matches the current single skin temperature.
 - Energy at melt-out: when the surplus over a step exceeds the pack's remaining latent content, `snow_energy` rises above the fully melted reference, the closure clips the temperature at 0 °C, drainage leaves the energy untouched, and it is discarded once the pack is gone.
   This is pre-existing behavior, but the plan makes it happen at every melt-out with larger fluxes.
@@ -307,6 +310,7 @@ Verification beyond the tests:
 - Routing the melt-out energy surplus into the soil.
 - Separate roughness lengths per tile once the atmosphere scheme supports them.
 - Canopy snow interception and a vegetation tile that can protrude through the snowpack.
+- A burial fraction of the vegetation from the snow depth and the canopy height, so that only vegetation protruding from the snow masks it, and a canopy energy balance for the shortwave absorbed by the canopy over snow (replacing the interim canopy masking of Rev 6).
 - Cover tiles (bare, vegetated, or per plant functional type) as sibling or enclosing namespaces, with the snow split applied inside each; the tile weights then become `f_cover · f_snow|cover`.
 - Pass tile-aware fluxes (water vapor mass flux, radiative temperature) explicitly to SpeedyWeather.
 - An implicit-function adjoint rule (`EnzymeRules`) for the skin temperature root solve, `dT*/dp = −(∂R/∂T)⁻¹ ∂R/∂p` at the converged root, applying to both tiles and the untiled solve; it would remove the Newton iterations from the reverse pass and give the implicit derivative regardless of the seed (separate plan and pull request).
@@ -364,3 +368,24 @@ Verification beyond the tests:
   The coupled SpeedyWeather run and the GPU test run remain for the user.
 
   > Implement phase 5
+- Rev 6 (2026-12-03, Claude Opus 5.5 (claude-opus-5-5), Claude Code): follow-up change after the validation; the snow-covered tile albedo masks the snow by the canopy, and the default snow albedo is lowered to 0.7.
+  The column and coupled SpeedyWeather validation runs of the branch (scripts in `scratch/validation`, not committed) first exposed a separate bug on main, rain on snow carrying sensible heat relative to 273.16 °C, fixed in #336 and merged into the branch.
+  With that fix, the branch melts out the column packs (temperate 31 May, arctic 14 July) with a closed snowpack energy budget, while the untiled baseline does not melt out at all.
+  In the coupled runs, snow still persists through the summer over nearly all land north of 60° N and accumulates year over year, also on the branch (1490 of 2456 seasonal land points north of 40° N with more than 10 mm SWE on 31 August of the first year).
+  A run with the snow albedo set to the dry bare-ground albedo (0.3) removes it (37 points, June to August air at the persistent points +5.3 °C instead of −8.8 °C), so the persistence is a snow–albedo feedback rather than a cold bias of the atmosphere alone; a snow albedo of 0.7 halves it (946 points) but does not remove it.
+  Since `DiagnosticAlbedo` let the snow bury the vegetation, snow-covered forest took the albedo of open snow; the `SnowCovered` method of `compute_albedo` now blends snow and vegetation by the vegetated area fraction, `αˢⁿ = (1 − f_veg)·α_snow + f_veg·α_veg` (and likewise for the emissivity), with a `TODO` that short vegetation should be buried and that the canopy shortwave should not enter the snowmelt.
+  The `DiagnosticAlbedo` docstring, the albedo and surface energy balance doc pages, and the snow tile albedo test follow the new blend; Known limitations and Future work are updated.
+  The canopy masking alone (snow albedo 0.8) leaves 823 persistent points, mostly north of 60° N, so the default snow albedo of `ConstantSnowAlbedo` is also lowered from 0.8 to 0.7, with a note in its docstring that it is an effective value for aged and melting snow and an interim measure against the snow–albedo feedback.
+  Results of the coupled runs on 31 August, for the 2456 seasonal land points north of 40° N:
+
+  | Run | Points with SWE > 10 mm, 2025 | 2026 | Mean SWE, 2025 (mm) | 2026 (mm) |
+  |---|---|---|---|---|
+  | Snow albedo 0.8, no masking | 1490 | 1521 | 107.8 | 214.5 |
+  | Snow albedo 0.7, no masking | 946 | 1048 | 47.5 | 108.0 |
+  | Snow albedo 0.8, canopy masking | 823 | 867 | 38.1 | 77.7 |
+  | Snow albedo 0.7, canopy masking (new default) | 524 | 468 | 15.1 | 28.0 |
+  | Snow albedo 0.3 (dry bare ground), no masking | 37 | 33 | 0.4 | 0.4 |
+
+  The remaining persistence is mostly north of 70° N (Known limitations).
+
+  > no it's a small change and willl hopefully fix the drift. implement it with a TODO comment noting that it needs to be changed later to account for short vegetation and SEB consistency, and update the current plan to note that this was a follow-up change.
