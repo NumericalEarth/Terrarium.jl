@@ -48,9 +48,9 @@ Return the surface emissivity at grid point `i, j`.
 
 Diagnosed surface albedo and emissivity. The snow-free surface blends bare ground and vegetation,
 `αˢᶠ = (1 − f_veg)·α_bg + f_veg·α_veg`, where `f_veg` is the vegetated area fraction of the optional
-vegetation component (zero without vegetation). The snow-covered surface takes the albedo of the snow
-component, `αˢⁿ = α_snow`, since snow is assumed to bury the vegetation. The emissivity is treated
-likewise. See the methods of [`compute_albedo`](@ref) for [`SnowFree`](@ref) and [`SnowCovered`](@ref).
+vegetation component (zero without vegetation). The snow-covered surface blends snow and vegetation,
+`αˢⁿ = (1 − f_veg)·α_snow + f_veg·α_veg`, since the canopy is assumed to stay above the snow and mask it.
+The emissivity is treated likewise. See the methods of [`compute_albedo`](@ref) for [`SnowFree`](@ref) and [`SnowCovered`](@ref).
 
 The grid-cell values computed in [`compute_auxiliary!`](@ref) and stored in `albedo` and `emissivity`
 are the area-weighted blend `α = (1 − f_snow)·αˢᶠ + f_snow·αˢⁿ`, where `f_snow` is the snow-covered area
@@ -196,13 +196,13 @@ end
 """
     $TYPEDSIGNATURES
 
-Compute the albedo and emissivity `(α, ϵ)` of the snow-covered tile at `i, j`, i.e. those of the `snow`
-component. Snow is assumed to bury the vegetation, so the snow-covered bare and vegetated areas share the
-same snow albedo and emissivity.
+Compute the albedo and emissivity `(α, ϵ)` of the snow-covered tile at `i, j` as the blend of snow and
+vegetation weighted by the vegetated area fraction `f_veg` of the optional `vegetation` component,
+`α = (1 − f_veg)·α_snow + f_veg·α_veg` (and likewise for the emissivity). The canopy over the vegetated
+fraction stays above the snow and masks it, which limits the albedo of snow-covered forest.
 
 This is the method for the snow-covered tile ([`SnowCovered`](@ref)); it is not weighted by the snow-covered
-area fraction. The `vegetation` and `soil` arguments are accepted for a uniform call signature and are not
-used.
+area fraction. The `soil` argument is accepted for a uniform call signature and is not used.
 """
 @propagate_inbounds function compute_albedo(
         i, j, grid, fields,
@@ -213,9 +213,18 @@ used.
         snow::AbstractSnow,
         args...
     ) where {NF}
+    # TODO: this canopy masking is an interim measure. Short vegetation is buried by the snow and should
+    # not mask it (this needs a burial fraction from the snow depth and the canopy height), and the shortwave
+    # absorbed by the canopy currently enters the energy balance of the snow-covered tile, and thus the
+    # snowmelt, rather than a canopy energy balance.
     α_snow = compute_albedo(i, j, grid, fields, snow)
     ϵ_snow = compute_emissivity(i, j, grid, fields, snow)
-    return α_snow, ϵ_snow
+    f_veg = vegetation_area_fraction(i, j, grid, fields, vegetation)
+    α_veg = compute_albedo(i, j, grid, fields, vegetation)
+    ϵ_veg = compute_emissivity(i, j, grid, fields, vegetation)
+    α = (1 - f_veg) * α_snow + f_veg * α_veg
+    ϵ = (1 - f_veg) * ϵ_snow + f_veg * ϵ_veg
+    return α, ϵ
 end
 
 """

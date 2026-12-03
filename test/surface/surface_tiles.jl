@@ -232,15 +232,17 @@ end
         albedo = seb.albedo
         α_sn, ϵ_sn = Terrarium.compute_albedo(1, 1, grid, state, SnowCovered(), albedo, soil, vegetation, snow)
         α_sf, ϵ_sf = Terrarium.compute_albedo(1, 1, grid, state, SnowFree(), albedo, soil, vegetation, snow)
-        # snow tile: the snow albedo and emissivity alone
-        @test α_sn == snow.albedo.snow_albedo
-        @test ϵ_sn == snow.albedo.snow_emissivity
-        # snow-free tile: ground and vegetation blend
         f_veg = Terrarium.vegetation_area_fraction(1, 1, grid, state, vegetation)
         @test 0 < f_veg < 1
         α_bg = Terrarium.compute_ground_albedo(1, 1, grid, state, albedo, soil)
         α_veg = Terrarium.compute_albedo(1, 1, grid, state, vegetation)
         ϵ_veg = Terrarium.compute_emissivity(1, 1, grid, state, vegetation)
+        # snow tile: snow and vegetation blend, the canopy masking the snow over the vegetated fraction
+        @test α_sn ≈ (1 - f_veg) * snow.albedo.snow_albedo + f_veg * α_veg
+        @test ϵ_sn ≈ (1 - f_veg) * snow.albedo.snow_emissivity + f_veg * ϵ_veg
+        # without vegetation, the snow albedo and emissivity alone
+        @test Terrarium.compute_albedo(1, 1, grid, state, SnowCovered(), albedo, soil, nothing, snow) == (snow.albedo.snow_albedo, snow.albedo.snow_emissivity)
+        # snow-free tile: ground and vegetation blend
         @test α_sf ≈ (1 - f_veg) * α_bg + f_veg * α_veg
         @test ϵ_sf ≈ (1 - f_veg) * albedo.ground_emissivity + f_veg * ϵ_veg
         # the grid-cell values are the area-weighted blend, and the root fields keep them

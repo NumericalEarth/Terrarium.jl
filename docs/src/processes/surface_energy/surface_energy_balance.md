@@ -65,7 +65,8 @@ variables(PrescribedSurfaceEnergyBalance(Float32))
 ## Snow-free and snow-covered surface tiles
 
 With a snow component, each grid cell is split into a snow-covered tile of area fraction $f = f_{\text{snow}}$ (superscript $sn$) and a snow-free tile of area fraction $1 - f$ (superscript $sf$), each with its own skin temperature and energy balance.
-Both tiles share the atmospheric forcing and the aerodynamic resistance, and, as in the albedo blend, snow buries the vegetation, so vegetation and canopy evapotranspiration belong to the snow-free tile only.
+Both tiles share the atmospheric forcing and the aerodynamic resistance.
+For evapotranspiration, snow is assumed to bury the vegetation, so canopy evapotranspiration belongs to the snow-free tile only; for the albedo, the canopy instead masks the snow over the vegetated fraction of the snow-covered tile (see [Albedo and emissivity](@ref)).
 The snow-free tile solves
 ```math
 R_{\text{net}}^{sf}(T_s^{sf}) + H^{sf}(T_s^{sf}) + LE^{sf}(T_s^{sf}) = G^{sf}(T_s^{sf}, T_g)
