@@ -79,6 +79,11 @@ end
     @test convert_dt(Second, Hour(1)) == Second(3600)
     @test convert_dt(Second, 1.0) == Second(1)
     @test convert_dt(Hour, Second(Δt)) == Hour(24)
+    @test convert_dt(Float32, Day(1)) == Float32(Δt)
+    @test convert_dt(Hour, Day(1)) == Hour(24)
+    @test convert_dt(Float32, Month(1)) == Float32(3600 * 24 * 30)
+    @test convert_dt(Day, Month(1)) == Day(30)
+    @test convert_dt(Float32, Year(1)) == Float32(3600 * 24 * 365.25)
     @test_throws InexactError convert_dt(Second, 1.5) == Second(1.5)
     @test convert_dt(Float64, Millisecond(1500)) == 1.5
     @test convert_dt(Float32, Millisecond(112_500)) == 112.5f0
