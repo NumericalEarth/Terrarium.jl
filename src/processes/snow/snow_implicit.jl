@@ -107,6 +107,21 @@ end
 """
     $TYPEDSIGNATURES
 
+Whether the ice content `W_i` of a pack of `W⁺` (m SWE) is resolvable in the number format, and the liquid
+fraction `θ⁺ = 1 − W_i / W⁺` of the pack. A pack has ice only if `W_i > 0` and `θ⁺ < 1` after rounding: when
+`W_i / W⁺` falls below the floating-point resolution of one (about `6e-8` in `Float32`, as a trace pack of
+`1e-7` m melts out), `θ⁺` rounds to exactly one and the Newton update `W = W_i / (1 − θ)` would divide by zero.
+Such a pack is treated as fully liquid, with `θ⁺ = 1`.
+"""
+@inline function resolvable_ice(W_i::NF, W⁺::NF) where {NF}
+    θ⁺ = one(NF) - W_i / ifelse(W_i > zero(NF), W⁺, one(NF))
+    has_ice = (W_i > zero(NF)) & (θ⁺ < one(NF))
+    return has_ice, ifelse(has_ice, θ⁺, one(NF))
+end
+
+"""
+    $TYPEDSIGNATURES
+
 Diagonal `G′(θᵐ)` and right-hand side `G′(θᵐ) θᵐ − G(θᵐ)` at grid cell `i, j` of the Newton step for the liquid
 fraction, with `G(θ) = W_i / (1 − θ) + Δt M_r(θ, W_i / (1 − θ)) − W⁺`, the storage-limited outflow `M_r`
 ([`compute_meltwater_outflow`](@ref)), the ice content `W_i`
@@ -124,9 +139,8 @@ without ice or snow, which [`compute_implicit_snow_water_update!`](@ref) treats 
     W⁺ = explicit_water[i, j]
     Wᵐ = fields.snow_water_equivalent[i, j]
     W_i = compute_snow_ice_content(i, j, grid, fields, explicit_water, constants)
-    has_ice = W_i > zero(NF)
-    # liquid fractions of the explicit stage and of the current iterate
-    θ⁺ = one(NF) - W_i / ifelse(has_ice, W⁺, one(NF))
+    has_ice, θ⁺ = resolvable_ice(W_i, W⁺)
+    # liquid fraction of the current iterate
     θᵐ = one(NF) - W_i / ifelse(Wᵐ > zero(NF), Wᵐ, W⁺)
     # θ < 1 for a pack with ice; a pack without ice (θ⁺ = 1), whose coefficients are unused, is evaluated at θ = 0
     # so that no branch divides by zero
@@ -159,8 +173,7 @@ step, and a step without snow (`W⁺ ≤ 0`) leaves `W = W⁺`.
     hydraulics = snow.hydraulic_properties
     W⁺ = explicit_water[i, j]
     W_i = compute_snow_ice_content(i, j, grid, fields, explicit_water, constants)
-    has_ice = W_i > zero(NF)
-    θ⁺ = one(NF) - W_i / ifelse(has_ice, W⁺, one(NF))
+    has_ice, θ⁺ = resolvable_ice(W_i, W⁺)
     θ_min = min(hydraulics.capillary_retention, θ⁺)
     θ = clamp(fields.snow_liquid_fraction[i, j], θ_min, θ⁺)
     W_newton = W_i / ifelse(has_ice, one(NF) - θ, one(NF))

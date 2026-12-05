@@ -288,6 +288,22 @@ end
         @test swe(integrator) ≈ 0.02
     end
 
+    @testset "ice content below Float32 resolution (trace pack melting out)" begin
+        # A pack of 1.8e-7 m SWE holding 1e-15 m of ice: W_i / W⁺ is below eps(1f0), so the liquid fraction
+        # 1 - W_i / W⁺ rounds to exactly one and the Newton update W = W_i / (1 - θ) divided by zero (an Inf
+        # that became a NaN and tripped the kernel assertions of the snow mass balance in a coupled run)
+        W⁺, W_i = 1.8f-7, 1.0f-15
+        model, integrator = melting_pack(Float32; W = W⁺, W_i, Δt = 900)
+        @test 1 - W_i / W⁺ == 1.0f0
+        timestep!(integrator, 900.0f0)
+        W = swe(integrator)
+        @test isfinite(W)
+        @test 0 <= W <= W⁺
+        @test isfinite(integrator.state.meltwater_flux[1, 1, 1])
+        @test isfinite(integrator.state.snow_liquid_fraction[1, 1, 1])
+        @test all(isfinite, integrator.state.snow_energy)
+    end
+
     @testset "fully liquid pack" begin
         hydraulics = SnowModel(grid).snow.hydraulic_properties
         K_sat = hydraulics.saturated_conductivity
