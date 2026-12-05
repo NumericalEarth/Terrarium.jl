@@ -74,10 +74,11 @@ supplied (they default to zero):
 |-------|-------|---------|----------------------------------|
 | `snow_surface_heat_flux` | W/m² | Net heat flux at the snow surface (positive upward) | Surface energy balance closure |
 | `snow_basal_heat_flux` | W/m² | Conductive heat flux at the snow base (positive upward, soil → snow) | Snow→soil conduction |
-| `sublimation` | m/s | Sublimation/evaporation rate from the snow surface (SWE) | Surface energy balance latent flux |
+| `sublimation` | m/s | Sublimation/evaporation rate from the snow surface (SWE) | Evapotranspiration on the snow-covered tile |
 
 In the [Land model](@ref "Land models") these three inputs become diagnosed couplings: `snow_surface_heat_flux`
-and `sublimation` are set by the [surface energy balance](@ref surface_energy_balance_docs), and
+is set by the [surface energy balance](@ref surface_energy_balance_docs), `sublimation` by the
+[evapotranspiration](@ref "Evapotranspiration") on the snow-covered surface tile, and
 `snow_basal_heat_flux` by the snow→soil conductive interface.
 
 ## Model interface

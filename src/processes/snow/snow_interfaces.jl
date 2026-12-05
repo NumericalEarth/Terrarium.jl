@@ -2,12 +2,14 @@
     $TYPEDSIGNATURES
 
 Launch [`compute_snow_interface_fluxes!`](@ref) to diagnose the snow↔surface/soil coupling fluxes from the
-snow state and the surface energy balance outputs: the blended soil-top heat flux (`soil_heat_flux`), the
-grid-cell-mean snow-base flux (`snow_basal_heat_flux`), the grid-cell-mean snow-top conductive flux
-(`snow_surface_heat_flux`; both drive the snowpack's own energy tendency), and the snow
-surface sublimation rate (`sublimation`, the snow-fraction bulk-aerodynamic vapor flux at the converged
-skin temperature). Must run after the surface energy balance (which sets `ground_heat_flux` and the skin
-temperature). No-op when there is no snowpack (`snow === nothing`).
+snow state and the surface energy balance outputs: the blended soil-top heat flux (`soil_heat_flux`) and the
+grid-cell-mean snow-base flux (`snow_basal_heat_flux`), which drives the snowpack's own energy tendency
+together with the snow-top flux `snow_surface_heat_flux`. With the tiled [`SurfaceEnergyBalance`](@ref),
+the snow-top flux is computed from the snow-covered tile by [`solve_surface_energy_balance!`](@ref); with a
+[`PrescribedSurfaceEnergyBalance`](@ref), it is computed here (see [`compute_snow_top_fluxes!`](@ref)). The
+snow surface `sublimation` is computed by the evapotranspiration on the snow-covered tile in both cases.
+Must run after the surface energy balance (which sets `ground_heat_flux` and the skin temperature). No-op
+when there is no snowpack (`snow === nothing`).
 """
 compute_snow_interface_fluxes!(state, grid, ::Nothing, args...) = nothing
 function compute_snow_interface_fluxes!(
@@ -15,25 +17,22 @@ function compute_snow_interface_fluxes!(
         snow::SingleLayerSnow,
         seb::AbstractSurfaceEnergyBalance,
         soil::AbstractSoil,
-        constants::PhysicalConstants,
-        atmos::AbstractAtmosphere
+        constants::PhysicalConstants
     )
-    # atmosphere fields (air temperature/pressure/humidity, windspeed) are needed for the sublimation flux
     out = (
-        sublimation = state.sublimation,
         soil_heat_flux = state.soil_heat_flux,
         snow_basal_heat_flux = state.snow_basal_heat_flux,
         snow_surface_heat_flux = state.snow_surface_heat_flux,
     )
-    fields = get_fields(state, snow, seb, soil, atmos)
-    launch!(grid, XY, compute_snow_interface_fluxes_kernel!, out, fields, snow, seb, soil, constants, atmos)
+    fields = get_fields(state, snow, seb, soil)
+    launch!(grid, XY, compute_snow_interface_fluxes_kernel!, out, fields, snow, seb, soil, constants)
     return nothing
 end
 
 """
     $TYPEDSIGNATURES
 
-Snow→soil basal conductive heat flux `Q_base` [W/m²] at grid cell `i, j`, positive upward (soil → snow),
+Snow→soil basal conductive heat flux `Q_base` (W/m²) at grid cell `i, j`, positive upward (soil → snow),
 as the series-resistance conduction between the soil's top half-cell and the snow layer:
 `Q_base = (T_soil − T_snow) / (Δz_soil/(2κ_soil) + d_snow/(2κ_snow))`. Both the local soil top-layer
 thermal conductivity `κ_soil` and the snow conductivity `κ_snow` are recovered from their respective
@@ -72,52 +71,53 @@ end
 """
     $TYPEDSIGNATURES
 
-Snow-top conductive heat flux [W/m²] at grid cell `i, j` (positive upward, i.e. energy leaving the snow
-top into the skin), `S = 2κ_snow(T_snow − T_skin)/max(d_snow, d_min)` — the same unblended snow
-conduction target the skin-temperature solve closes against (see
-[`Terrarium.snow_thermal_interface`](@ref)). This is a per-unit-snow-area flux; the snowpack energy
-tendency ([`compute_snow_energy_tendency`](@ref)'s `Q_top`) uses the grid-cell mean `f_snow·S`, which is
-applied at the call site in [`compute_snow_interface_fluxes!`](@ref).
+Snow-top conductive heat flux (W/m²) at grid cell `i, j` (positive upward, i.e. energy leaving the snow
+top into the skin), `S = 2κ_snow(T_snow − T_skin)/max(d_snow, d_min)`, with the snow conduction target of
+the skin temperature solve (see the method of [`Terrarium.thermal_interface`](@ref) for [`SnowCovered`](@ref)),
+which does not depend on the skin temperature scheme `skinT`, and the `skin_temperature` in `fields`. This is a per-unit-snow-area flux. With a [`PrescribedSurfaceEnergyBalance`](@ref), the snowpack
+energy tendency ([`compute_snow_energy_tendency`](@ref)'s `Q_top`) uses the grid-cell mean `f_snow·S` (see
+[`compute_snow_top_fluxes!`](@ref)); with the tiled [`SurfaceEnergyBalance`](@ref), `Q_top` is the demand of
+the snow-covered tile instead, which equals this flux at the tile's skin temperature unless the snow surface
+is melting.
 """
 @propagate_inbounds function compute_snow_surface_heat_flux(
         i, j, grid, fields,
         snow::SingleLayerSnow,
+        skinT::AbstractSkinTemperature,
         constants::PhysicalConstants
     )
-    T_snow, κ_snow, d_snow = snow_thermal_interface(i, j, grid, fields, snow, constants)
-    Ts = fields.skin_temperature[i, j]
-    return 2 * κ_snow * (T_snow - Ts) / d_snow
+    T_snow, κ_snow, d_snow = thermal_interface(i, j, grid, fields, SnowCovered(), skinT, constants, snow)
+    Tₛ = fields.skin_temperature[i, j, end]
+    S = 2 * κ_snow * (T_snow - Tₛ) / d_snow
+    return S
 end
 
 """
     $TYPEDSIGNATURES
 
 Diagnose the snow↔surface/soil coupling fluxes at grid cell `i, j`, run after the surface energy balance:
-the blended soil-top heat flux `f·Q_base + (1 − f)·G` (with `G` the bare-ground `ground_heat_flux`; used only as the soil's top boundary condition), the grid-cell-mean snow-base
-flux `f·Q_base` (see [`compute_snow_basal_heat_flux`](@ref)), the grid-cell-mean snow-top conductive flux
-`f·S` (see [`compute_snow_surface_heat_flux`](@ref)), and the snow surface sublimation rate (see
-[`compute_snow_sublimation_flux`](@ref), the same snow-fraction vapor flux the surface energy balance uses
-for the latent-flux partition). All snowpack fluxes are grid-cell means scaled by the snow cover fraction `f`
-(as is the sublimation) since the snow state is a grid-cell mean. The column (soil + snow) then loses
-`(1 − f)·G + f·S`, the flux delivered to the skin.
+the blended soil-top heat flux `f·Q_base + (1 − f)·G` (with `G` the bare-ground `ground_heat_flux`; used
+only as the soil's top boundary condition) and the grid-cell-mean snow-base flux `f·Q_base` (see
+[`compute_snow_basal_heat_flux`](@ref)). The snow-top heat flux `snow_surface_heat_flux` is stored by
+[`compute_snow_top_fluxes!`](@ref), which is a no-op for the tiled surface energy balance that computes it
+from the snow-covered tile. All snowpack fluxes are grid-cell means scaled by the snow cover
+fraction `f` since the snow state is a grid-cell mean. The column (soil + snow) then loses
+`(1 − f)·G + snow_surface_heat_flux`, the flux delivered to the skin.
 """
 @propagate_inbounds function compute_snow_interface_fluxes!(
         out, i, j, grid, fields,
         snow::SingleLayerSnow,
         seb::AbstractSurfaceEnergyBalance,
         soil::AbstractSoil,
-        constants::PhysicalConstants,
-        atmos::AbstractAtmosphere
+        constants::PhysicalConstants
     )
     f = snow_cover_fraction(i, j, grid, fields, snow)
-    E_subl = compute_snow_sublimation_flux(i, j, grid, fields, snow, atmos, constants, seb.skin_temperature)
-    out.sublimation[i, j, end] = f * E_subl
     G = fields.ground_heat_flux[i, j, end]
     Q_base = compute_snow_basal_heat_flux(i, j, grid, fields, snow, soil, constants)
-    S = compute_snow_surface_heat_flux(i, j, grid, fields, snow, constants)
     out.soil_heat_flux[i, j, end] = f * Q_base + (one(f) - f) * G
     out.snow_basal_heat_flux[i, j, end] = f * Q_base
-    out.snow_surface_heat_flux[i, j, end] = f * S
+    # Snow-top heat flux (no-op with the tiled surface energy balance, which stores it)
+    compute_snow_top_fluxes!(out, i, j, grid, fields, snow, seb, constants)
     return nothing
 end
 

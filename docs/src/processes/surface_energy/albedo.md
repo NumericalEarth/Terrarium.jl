@@ -59,10 +59,14 @@ PrescribedAlbedo
 In the case where they are prescribed, they are permitted to vary in time and/or space at the discretion of the user and/or the corresponding [`InputSource`](@ref). However, their values will not be derived from the model state and thus could lead to inconsistencies.
 
 Finally, [`DiagnosticAlbedo`](@ref), the default scheme of [`SurfaceEnergyBalance`](@ref), diagnoses albedo and emissivity from the model state as an area-weighted blend of bare ground, vegetation, and snow:
-$$\alpha = (1 - f_{\text{snow}})(1 - f_{\text{veg}}) \alpha_{\text{bg}} + (1 - f_{\text{snow}}) f_{\text{veg}} \alpha_{\text{veg}} + f_{\text{snow}} \alpha_{\text{snow}}$$
+$$\alpha = (1 - f_{\text{snow}})(1 - f_{\text{veg}}) \alpha_{\text{bg}} + f_{\text{veg}} \alpha_{\text{veg}} + f_{\text{snow}} (1 - f_{\text{veg}}) \alpha_{\text{snow}}$$
 and likewise for the emissivity $\epsilon$.
 Here $f_{\text{veg}}$ is the vegetated area fraction given by the vegetation component, which is either diagnosed from the leaf area index relative to its maximum, $\min(\text{LAI} / \text{LAI}_{\max}, 1)$, or taken from the prognostic vegetation coverage fraction when vegetation dynamics are enabled.
-$f_{\text{snow}}$ is the snow-covered area fraction of the snow component; snow-covered bare and vegetated areas are assumed to share the same snow albedo and emissivity.
+$f_{\text{snow}}$ is the snow-covered area fraction of the snow component.
+The canopy over the vegetated fraction is assumed to stay above the snow and mask it, so vegetation contributes its own albedo and emissivity whether or not the ground beneath it is snow-covered.
+
+!!! warning "Interim canopy masking"
+    Masking the snow by all vegetation is an interim measure: short vegetation is in reality buried by snow and should not mask it, and the shortwave radiation absorbed by the canopy over snow currently enters the energy balance of the snow-covered tile, and thus the snowmelt, rather than a canopy energy balance.
 Without a vegetation or snow component, the corresponding fraction is zero.
 The bare-ground albedo varies linearly with the moisture of the uppermost soil layer between a dry and a wet value:
 $$\alpha_{\text{bg}} = \alpha_{\text{dry}} + (\alpha_{\text{wet}} - \alpha_{\text{dry}})\, w, \quad w = \text{clamp}\left(\frac{\theta_1 - \theta_{\text{res}}}{\theta_{\text{fc}} - \theta_{\text{res}}}, 0, 1\right)$$
@@ -72,6 +76,15 @@ The dry and wet albedos, `dry_ground_albedo` and `wet_ground_albedo`, and the gr
 
 ```@docs; canonical = false
 DiagnosticAlbedo
+```
+
+With snow, each grid cell is split into a snow-free and a snow-covered surface tile (see [Surface energy balance](@ref surface_energy_balance_docs)), and the blend above is the area-weighted mean of the tile values,
+$$\alpha = f_{\text{snow}}\, \alpha^{sn} + (1 - f_{\text{snow}})\, \alpha^{sf}, \quad \alpha^{sf} = (1 - f_{\text{veg}}) \alpha_{\text{bg}} + f_{\text{veg}} \alpha_{\text{veg}}, \quad \alpha^{sn} = (1 - f_{\text{veg}}) \alpha_{\text{snow}} + f_{\text{veg}} \alpha_{\text{veg}},$$
+and likewise for the emissivity.
+The albedo and emissivity of the snow-free tile (the ground and vegetation blend) and of the snow-covered tile (the snow and vegetation blend) are also stored in the `snow_free` and `snow` tile namespaces, from which the surface energy balance of each tile reads them; the grid-cell `albedo` and `emissivity` keep the blended values, and the grid-cell upwelling shortwave radiation equals $\alpha\, \text{SW}_{\downarrow}$:
+
+```@docs; canonical = false
+compute_auxiliary!(state, grid, albedo::DiagnosticAlbedo, tiles::Tuple{SnowFree, SnowCovered}, soil::Optional{AbstractSoil}, vegetation::Optional{AbstractVegetation}, snow::AbstractSnow, args...)
 ```
 
 ## Methods
@@ -87,6 +100,10 @@ emissivity
 ## Kernel functions
 
 ```@docs; canonical = false
+Terrarium.compute_albedo(i, j, grid, fields, albedo::DiagnosticAlbedo{NF}, soil::Optional{AbstractSoil}, vegetation::Optional{AbstractVegetation}, snow::AbstractSnow, args...) where {NF}
+Terrarium.compute_albedo(i, j, grid, fields, albedo::DiagnosticAlbedo, soil::Optional{AbstractSoil}, vegetation::Optional{AbstractVegetation}, snow::Nothing, args...)
+Terrarium.compute_albedo(i, j, grid, fields, ::SnowFree, albedo::DiagnosticAlbedo{NF}, soil::Optional{AbstractSoil}, vegetation::Optional{AbstractVegetation}, snow::Optional{AbstractSnow}, args...) where {NF}
+Terrarium.compute_albedo(i, j, grid, fields, ::SnowCovered, albedo::DiagnosticAlbedo{NF}, soil::Optional{AbstractSoil}, vegetation::Optional{AbstractVegetation}, snow::AbstractSnow, args...) where {NF}
 Terrarium.compute_albedo!
 ```
 
