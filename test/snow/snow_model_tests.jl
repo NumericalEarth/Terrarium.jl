@@ -108,10 +108,10 @@ using Test
     @testset "fully melted pack drains (SWE + energy decrease)" begin
         state = fresh_state()
         set!(state.snow_water_equivalent, W0)
-        set!(state.snow_energy, NF(1000))                            # E > 0 -> θ_liq = 1 (fully melted)
+        set!(state.snow_energy, NF(1000))                            # E > 0 -> ξ_w = 1 (fully melted)
         step_tendencies!(state)
         @test all(state.snow_liquid_fraction .≈ 1)
-        # outflow at θ_liq = 1: the Darcy rate K_sat, limited by the excess liquid water drained over τ_m
+        # outflow at ξ_w = 1: the Darcy rate K_sat, limited by the excess liquid water drained over τ_m
         M_r = Terrarium.compute_meltwater_outflow(snow.hydraulic_properties, one(NF), NF(W0))
         @test M_r ≈ min(snow.hydraulic_properties.saturated_conductivity, (1 - snow.hydraulic_properties.capillary_retention) * W0 / snow.hydraulic_properties.drainage_timescale)
         @test all(state.tendencies.snow_water_equivalent .≈ -M_r)   # meltwater drains
@@ -123,9 +123,9 @@ using Test
         state = fresh_state()
         set!(state.snow_water_equivalent, W0)
         Lθ = ρ_snow * L_f
-        # choose θ_liq just below L_c via a phase-change energy: θ_liq = 1 + U_v/Lθ
-        θ_target = snow.hydraulic_properties.capillary_retention / 2
-        set!(state.snow_energy, (θ_target - 1) * Lθ * d_snow)
+        # choose ξ_w just below L_c via a phase-change energy: ξ_w = 1 + U_v/Lθ
+        ξ_w_target = snow.hydraulic_properties.capillary_retention / 2
+        set!(state.snow_energy, (ξ_w_target - 1) * Lθ * d_snow)
         step_tendencies!(state)
         @test all(0 .< state.snow_liquid_fraction .< snow.hydraulic_properties.capillary_retention)
         @test all(state.tendencies.snow_water_equivalent .≈ 0)      # retained, no outflow
@@ -155,15 +155,15 @@ using Test
     end
 
     @testset "conservation: draining meltwater carries no enthalpy" begin
-        # A partially melted pack (θ_liq above capillary retention, no other forcing) drains meltwater.
+        # A partially melted pack (ξ_w above capillary retention, no other forcing) drains meltwater.
         # Meltwater is liquid water at 0 °C, which is the zero-enthalpy reference (U = 0) of the FreeWater
         # closure, so draining it removes mass but no energy: dW < 0 while dE = 0. (An ice-referenced
         # meltwater flux would instead give dE = ρ_w·L_f·dW, spuriously refreezing the snowpack.)
         state = fresh_state()
         set!(state.snow_water_equivalent, W0)
         Lθ = ρ_snow * L_f
-        θ_target = NF(0.5)  # > default capillary retention (0.05) -> outflow
-        set!(state.snow_energy, (θ_target - 1) * Lθ * d_snow)  # U_v = (θ-1)·Lθ -> θ_liq = θ_target
+        ξ_w_target = NF(0.5)  # > default capillary retention (0.05) -> outflow
+        set!(state.snow_energy, (ξ_w_target - 1) * Lθ * d_snow)  # U_v = (ξ_w-1)·Lθ -> ξ_w = ξ_w_target
         step_tendencies!(state)
         dW = Array(interior(state.tendencies.snow_water_equivalent))
         dE = Array(interior(state.tendencies.snow_energy))
@@ -258,22 +258,22 @@ end
             timestep!(integrator, Δt)
             state = integrator.state
             W = swe(integrator)
-            θ = state.snow_liquid_fraction[1, 1, 1]
+            ξ_w = state.snow_liquid_fraction[1, 1, 1]
             # drainage removes liquid water only: energy and ice content are unchanged
             @test state.snow_energy[1, 1, 1] == Ū
-            @test (1 - θ) * W ≈ W_i
+            @test (1 - ξ_w) * W ≈ W_i
             # never drains below the capillary retention, and the drainage is recorded for the soil
-            @test θ >= hydraulics.capillary_retention
+            @test ξ_w >= hydraulics.capillary_retention
             @test state.meltwater_flux[1, 1, 1] ≈ (W⁺ - W) / Δt
             W
         end
         # monotone decrease toward the root
         @test issorted(W_steps; rev = true)
         @test all(<(W⁺), W_steps)
-        # converged: W = W⁺ - Δt M_r(θ(W), W)
+        # converged: W = W⁺ - Δt M_r(ξ_w(W), W)
         W = last(W_steps)
-        θ = 1 - W_i / W
-        @test W ≈ W⁺ - Δt * Terrarium.compute_meltwater_outflow(hydraulics, θ, W) rtol = 1.0e-8
+        ξ_w = 1 - W_i / W
+        @test W ≈ W⁺ - Δt * Terrarium.compute_meltwater_outflow(hydraulics, ξ_w, W) rtol = 1.0e-8
     end
 
     @testset "frozen pack and capillary retention" begin
@@ -290,7 +290,7 @@ end
 
     @testset "ice content below Float32 resolution (trace pack melting out)" begin
         # A pack of 1.8e-7 m SWE holding 1e-15 m of ice: W_i / W⁺ is below eps(1f0), so the liquid fraction
-        # 1 - W_i / W⁺ rounds to exactly one and the Newton update W = W_i / (1 - θ) divided by zero (an Inf
+        # 1 - W_i / W⁺ rounds to exactly one and the Newton update W = W_i / (1 - ξ_w) divided by zero (an Inf
         # that became a NaN and tripped the kernel assertions of the snow mass balance in a coupled run)
         W⁺, W_i = 1.8f-7, 1.0f-15
         model, integrator = melting_pack(Float32; W = W⁺, W_i, Δt = 900)
@@ -325,7 +325,7 @@ end
     @testset "Float32 over many steps" begin
         model, integrator = melting_pack(Float32; W = 0.02f0, W_i = 0.01f0, Δt = 3600)
         Ū = integrator.state.snow_energy[1, 1, 1]
-        θ_c = model.snow.hydraulic_properties.capillary_retention
+        ξ_w_c = model.snow.hydraulic_properties.capillary_retention
         for _ in 1:24
             timestep!(integrator, 3600.0)
         end
@@ -333,6 +333,6 @@ end
         @test eltype(state.snow_water_equivalent) == Float32
         @test state.snow_energy[1, 1, 1] == Ū
         @test state.snow_temperature[1, 1, 1] == 0
-        @test θ_c <= state.snow_liquid_fraction[1, 1, 1] < 0.06f0
+        @test ξ_w_c <= state.snow_liquid_fraction[1, 1, 1] < 0.06f0
     end
 end

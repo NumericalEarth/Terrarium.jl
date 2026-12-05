@@ -15,15 +15,15 @@ end
 # diagnostics and fluxes.
 
 @testset "Snow meltwater outflow: differentiability" begin
-    # storage-limited Darcy outflow M_r = min(K_sat·S*³, (θ_liq − L_c)·W/τ_m); gradients w.r.t. the
+    # storage-limited Darcy outflow M_r = min(K_sat·S*³, (ξ_w − L_c)·W/τ_m); gradients w.r.t. the
     # liquid fraction and the snow water equivalent
     hydraulics = ConstantSnowHydraulics(Float64)
-    ## above capillary retention, thick pack (Darcy-limited) -> nonzero gradient w.r.t. θ_liq only
+    ## above capillary retention, thick pack (Darcy-limited) -> nonzero gradient w.r.t. ξ_w only
     grad, = Enzyme.autodiff(Reverse, Terrarium.compute_meltwater_outflow, Active, Const(hydraulics), Active(0.5), Active(10.0))
     @test isfinite(grad[2])
     @test grad[2] > 0
     @test iszero(grad[3])
-    ## above capillary retention, thin pack (storage-limited) -> nonzero gradients w.r.t. θ_liq and W
+    ## above capillary retention, thin pack (storage-limited) -> nonzero gradients w.r.t. ξ_w and W
     grad, = Enzyme.autodiff(Reverse, Terrarium.compute_meltwater_outflow, Active, Const(hydraulics), Active(0.5), Active(0.005))
     @test grad[2] > 0
     @test grad[3] > 0
