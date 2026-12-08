@@ -55,7 +55,7 @@ When the limit is active, the energy delivered by the atmosphere to the snow til
 Q_{\text{melt}} = Q_{\text{top}} - G^{sn}(T_s^{sn}) \le 0
 ```
 melts snow at the surface: the snowpack receives $f_{\text{snow}}\, Q_{\text{top}}$ through its top (see [Snow energy balance](@ref)), so the atmosphere sees exactly the fluxes whose sum enters the snowpack.
-This follows the solve, clamp, and recompute sequence of Noah-MP [niuCommunityNoahLand2011](@cite), which resets a snow-covered ground temperature above freezing to the freezing point and recomputes the fluxes there; JULES [bestJointUKLand2011](@cite) likewise resets a snow tile above the melting point to the melting point and turns the excess energy into melt.
+This follows the solve, clamp, and recompute sequence of Noah-MP [niuCommunityNoahLand2011, heCommunityNoahMPLand2023](@cite), which resets a snow-covered ground temperature above freezing to the freezing point and recomputes the fluxes there; JULES [bestJointUKLand2011](@cite) likewise resets a snow tile above the melting point to the melting point and turns the excess energy into melt.
 Details of the root solve and its automatic differentiation are given in the docstrings of [`ImplicitSkinTemperature`](@ref) and [`solve_skin_temperature!`](@ref).
 
 The grid-cell `skin_temperature` with snow is the radiative temperature $T_{\text{rad}}$ of the two tiles, defined by the aggregated upwelling longwave radiation $L_{\uparrow}$ and the blended emissivity $\varepsilon$ (see [`compute_radiative_skin_temperature`](@ref)),
