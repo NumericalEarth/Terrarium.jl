@@ -71,14 +71,14 @@ end
 """
     $TYPEDSIGNATURES
 
-Snow-top conductive heat flux (W/m²) at grid cell `i, j` (positive upward, i.e. energy leaving the snow
-top into the skin), `S = 2κ_snow(T_snow − T_skin)/max(d_snow, d_min)`, with the snow conduction target of
+Snow-top conductive heat flux `Gˢⁿ` (W/m²) at grid cell `i, j` (positive upward, i.e. energy leaving the snow
+top into the skin), `Gˢⁿ = 2κ_snow(T_snow − T_skin)/max(d_snow, d_min)`, with the snow conduction target of
 the skin temperature solve (see the method of [`Terrarium.thermal_interface`](@ref) for [`SnowCovered`](@ref)),
-which does not depend on the skin temperature scheme `skinT`, and the `skin_temperature` in `fields`. This is a per-unit-snow-area flux. With a [`PrescribedSurfaceEnergyBalance`](@ref), the snowpack
-energy tendency ([`compute_snow_energy_tendency`](@ref)'s `Q_top`) uses the grid-cell mean `f_snow·S` (see
-[`compute_snow_top_fluxes!`](@ref)); with the tiled [`SurfaceEnergyBalance`](@ref), `Q_top` is the demand of
-the snow-covered tile instead, which equals this flux at the tile's skin temperature unless the snow surface
-is melting.
+which does not depend on the skin temperature scheme `skinT`, and the `skin_temperature` in `fields`. This is a
+per-unit-snow-area flux. With a [`PrescribedSurfaceEnergyBalance`](@ref), the snow-top flux `Q_top` of the
+snowpack energy tendency ([`compute_snow_energy_tendency`](@ref)) is this conductive flux, as the grid-cell mean
+`f_snow·Gˢⁿ` (see [`compute_snow_top_fluxes!`](@ref)); with the tiled [`SurfaceEnergyBalance`](@ref), `Q_top` is the demand of the snow-covered tile
+instead, which equals `Gˢⁿ` at the tile's skin temperature unless the snow surface is melting.
 """
 @propagate_inbounds function compute_snow_surface_heat_flux(
         i, j, grid, fields,
@@ -88,8 +88,8 @@ is melting.
     )
     T_snow, κ_snow, d_snow = thermal_interface(i, j, grid, fields, SnowCovered(), skinT, constants, snow)
     Tₛ = fields.skin_temperature[i, j, end]
-    S = 2 * κ_snow * (T_snow - Tₛ) / d_snow
-    return S
+    Gˢⁿ = 2 * κ_snow * (T_snow - Tₛ) / d_snow
+    return Gˢⁿ
 end
 
 """
