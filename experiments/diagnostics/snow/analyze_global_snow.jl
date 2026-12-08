@@ -127,16 +127,15 @@ write(joinpath(outdir, "summary.md"), summary * "\n")
 # maps of the melt-out date, one row per run and one column per snow year
 years = sort(unique(y for (_, y) in keys(melt_out)))
 fig = Figure(size = (650 * length(years), 300 * length(runs)))
-local hm
 for (row, (label, run)) in enumerate(runs), (col, y) in enumerate(years)
     haskey(melt_out, (label, y)) || continue
     doy = melt_out[(label, y)]
     ax = Axis(fig[row, col], title = "$label, snow year $y", aspect = DataAspect())
-    hm = heatmap!(ax, run.lon, run.lat, doy; colormap = :viridis, colorrange = (60, 244), nan_color = :gray90)
+    heatmap!(ax, run.lon, run.lat, doy; colormap = :viridis, colorrange = (60, 244), nan_color = :gray90)
     survives = run.seasonal .& (run.swe[:, :, nearest_index(run.time, Date(y, 8, 31))] .> SNOW_SWE)
     heatmap!(ax, run.lon, run.lat, ifelse.(survives, 1.0, NaN); colormap = [:black], nan_color = :transparent)
 end
-Colorbar(fig[:, length(years) + 1], hm, label = "melt-out day of year (black: snow survives the summer)")
+Colorbar(fig[:, length(years) + 1], colormap = :viridis, limits = (60, 244), label = "melt-out day of year (black: snow survives the summer)")
 save(joinpath(outdir, "melt_out_maps.png"), fig)
 
 # time series of the mean SWE and the snow-covered area fraction
