@@ -56,9 +56,7 @@ Q_{\text{melt}} = Q_{\text{top}} - G^{sn}(T_s^{sn}) \le 0
 ```
 melts snow at the surface: the snowpack receives $f_{\text{snow}}\, Q_{\text{top}}$ through its top (see [Snow energy balance](@ref)), so the atmosphere sees exactly the fluxes whose sum enters the snowpack.
 This follows the solve, clamp, and recompute sequence of Noah-MP [niuCommunityNoahLand2011](@cite), which resets a snow-covered ground temperature above freezing to the freezing point and recomputes the fluxes there; JULES [bestJointUKLand2011](@cite) likewise resets a snow tile above the melting point to the melting point and turns the excess energy into melt.
-The solve iterates in Kelvin (see [`solve_skin_temperature!`](@ref)), so that it can leave a seed at exactly 0 °C, where the skin temperature of a melting snow tile sits: step-bounded solvers such as the default [`RootSolver`](@ref) limit their Newton steps to $20\,(|x| + \sqrt{\epsilon})$ about the iterate $x$.
-The residual of the snow tile has a kink in its derivative at 0 °C, where the saturation humidity switches between ice and liquid water, and the limit itself is not differentiable at the melting point; automatic differentiation returns the one-sided derivative of the active branch.
-More generally, automatic differentiation differentiates the executed Newton iterations rather than the implicit function of the root, so the derivatives approach the implicit derivatives only when the solve iterates from a seed away from the root; a solve seeded at its own root takes no iteration and yields the derivative at a fixed skin temperature.
+Details of the root solve and its automatic differentiation are given in the docstrings of [`ImplicitSkinTemperature`](@ref) and [`solve_skin_temperature!`](@ref).
 
 The grid-cell `skin_temperature` with snow is the radiative temperature $T_{\text{rad}}$ of the two tiles, defined by the aggregated upwelling longwave radiation $L_{\uparrow}$ and the blended emissivity $\varepsilon$ (see [`compute_radiative_skin_temperature`](@ref)),
 ```math
