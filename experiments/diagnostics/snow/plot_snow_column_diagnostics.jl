@@ -2,7 +2,7 @@
 #
 # Usage (from the repository root):
 #
-#     julia --project=experiments/diagnostics experiments/diagnostics/snow/plot_column_snow.jl [--out <dir>] <run> [<run> ...]
+#     julia --project=experiments/diagnostics experiments/diagnostics/snow/plot_snow_column_diagnostics.jl [--out <dir>] <run> [<run> ...]
 #
 # Each <run> is `label=file.jld2` or `file.jld2` (labeled by the file name); all runs should use the same scenario.
 # The script writes a figure of the seasonal cycle (SWE, temperatures, energy into the pack, meltwater drainage, and snow
@@ -24,7 +24,7 @@ args = copy(ARGS)
 i_out = findfirst(==("--out"), args)
 outdir = isnothing(i_out) ? joinpath(@__DIR__, "plots", "column") : args[i_out + 1]
 isnothing(i_out) || deleteat!(args, i_out:(i_out + 1))
-isempty(args) && error("usage: plot_column_snow.jl [--out <dir>] <run> [<run> ...]")
+isempty(args) && error("usage: plot_snow_column_diagnostics.jl [--out <dir>] <run> [<run> ...]")
 mkpath(outdir)
 runs = map(args) do arg
     label, file = occursin('=', arg) ? split(arg, '=', limit = 2) : (splitext(basename(arg))[1], arg)

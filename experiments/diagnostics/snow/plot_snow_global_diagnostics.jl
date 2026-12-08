@@ -3,7 +3,7 @@
 #
 # Usage (from the repository root):
 #
-#     julia --project=experiments/diagnostics experiments/diagnostics/snow/analyze_global_snow.jl [--out <dir>] <run> [<run> ...]
+#     julia --project=experiments/diagnostics experiments/diagnostics/snow/plot_snow_global_diagnostics.jl [--out <dir>] <run> [<run> ...]
 #
 # Each <run> is `label=dir` or `dir` (labeled by the directory name), where dir is the `--output-dir` of
 # run_coupled_snow.jl (its latest `run_*` subdirectory is used). For every snow year (1 October to 30 September) fully
@@ -84,7 +84,7 @@ args = copy(ARGS)
 i_out = findfirst(==("--out"), args)
 outdir = isnothing(i_out) ? joinpath(@__DIR__, "plots", "global") : args[i_out + 1]
 isnothing(i_out) || deleteat!(args, i_out:(i_out + 1))
-isempty(args) && error("usage: analyze_global_snow.jl [--out <dir>] <run> [<run> ...]")
+isempty(args) && error("usage: plot_snow_global_diagnostics.jl [--out <dir>] <run> [<run> ...]")
 mkpath(outdir)
 runs = map(args) do arg
     label, dir = occursin('=', arg) ? split(arg, '=', limit = 2) : (basename(rstrip(arg, '/')), arg)

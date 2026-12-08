@@ -7,7 +7,7 @@
 # with <scenario> one of `temperate` or `arctic` and <vegetation> one of `none` or `prescribed`; the output defaults to
 # experiments/diagnostics/snow/outputs/column_<scenario>_<vegetation>.jld2. Terrarium is loaded from the active environment, so the
 # same script can run any checkout or worktree via `--project=<worktree>/experiments/diagnostics`. Plot and compare
-# runs with plot_column_snow.jl.
+# runs with plot_snow_column_diagnostics.jl.
 #
 # Forcing (t in days since 1 October 2024, d = day of year, no diurnal cycle, i.e. daily means):
 #

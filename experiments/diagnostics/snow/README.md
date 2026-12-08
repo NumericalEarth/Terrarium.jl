@@ -13,10 +13,10 @@ Model output goes to `outputs/` and figures and tables to `plots/` by default.
 julia --project=experiments/diagnostics experiments/diagnostics/snow/run_column_snow.jl temperate none
 ```
 
-`plot_column_snow.jl` plots one or more runs of the same scenario (`label=file.jld2`) and tabulates the peak SWE, the melt onset and melt-out dates, the melt rate, and the water and energy balance residuals of the snowpack:
+`plot_snow_column_diagnostics.jl` plots one or more runs of the same scenario (`label=file.jld2`) and tabulates the peak SWE, the melt onset and melt-out dates, the melt rate, and the water and energy balance residuals of the snowpack:
 
 ```bash
-julia --project=experiments/diagnostics experiments/diagnostics/snow/plot_column_snow.jl new=experiments/diagnostics/snow/outputs/column_temperate_none.jld2 old=<other run>.jld2
+julia --project=experiments/diagnostics experiments/diagnostics/snow/plot_snow_column_diagnostics.jl new=experiments/diagnostics/snow/outputs/column_temperate_none.jld2 old=<other run>.jld2
 ```
 
 ## Coupled global simulations
@@ -28,9 +28,9 @@ It runs on a GPU if CUDA is functional and on the CPU otherwise (`--architecture
 julia --project=experiments/diagnostics experiments/diagnostics/snow/run_coupled_snow.jl --output-dir experiments/diagnostics/snow/outputs/reference
 ```
 
-`analyze_global_snow.jl` compares one or more runs (`label=dir`) over the seasonal snow of land at 40° N and higher.
+`plot_snow_global_diagnostics.jl` compares one or more runs (`label=dir`) over the seasonal snow of land at 40° N and higher.
 For each snow year it tabulates the buildup (peak and end-of-summer mean SWE and its change from year to year), the mean melt-out date per latitude band, and the snow that survives the summer, and it plots maps of the melt-out date and time series of the mean SWE and the snow-covered area:
 
 ```bash
-julia --project=experiments/diagnostics experiments/diagnostics/snow/analyze_global_snow.jl new=experiments/diagnostics/snow/outputs/reference old=<other run>
+julia --project=experiments/diagnostics experiments/diagnostics/snow/plot_snow_global_diagnostics.jl new=experiments/diagnostics/snow/outputs/reference old=<other run>
 ```
