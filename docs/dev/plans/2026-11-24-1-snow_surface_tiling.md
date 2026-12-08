@@ -313,6 +313,7 @@ Verification beyond the tests:
 - A burial fraction of the vegetation from the snow depth and the canopy height, so that only vegetation protruding from the snow masks it, and a canopy energy balance for the shortwave absorbed by the canopy over snow (replacing the interim canopy masking of Rev 6).
 - Cover tiles (bare, vegetated, or per plant functional type) as sibling or enclosing namespaces, with the snow split applied inside each; the tile weights then become `f_cover · f_snow|cover`.
 - Pass tile-aware fluxes (water vapor mass flux, radiative temperature) explicitly to SpeedyWeather.
+- A `PrognosticSkinTemperature` that integrates the skin temperature with the ODE form of the surface energy balance, `c_s ∂T_s/∂t = R_net(T_s) + H(T_s) + LE(T_s) − G(T_s)`, implicitly in the timestepper as part of the coupled system rather than as a diagnostic root solve (too stiff for explicit time stepping; raised in the review of #330).
 - An implicit-function adjoint rule (`EnzymeRules`) for the skin temperature root solve, `dT*/dp = −(∂R/∂T)⁻¹ ∂R/∂p` at the converged root, applying to both tiles and the untiled solve; it would remove the Newton iterations from the reverse pass and give the implicit derivative regardless of the seed (separate plan and pull request).
 
 ## Revision log
