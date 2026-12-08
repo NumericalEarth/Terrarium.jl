@@ -19,9 +19,9 @@ Following the standard convention of Terrarium and Oceananigans, all surface ene
 
 The quantity that the rest of the surface energy balance *demands* of the ground is the residual of the remaining three flux terms,
 ```math
-G^\star = R_{\text{net}} + H + LE
+G_0 = R_{\text{net}} + H + LE
 ```
-where $G^\star$ is the ground heat flux *demanded* by the SEB, $R_{\text{net}}$ is the net radiation budget, $H$ is the sensible heat flux, and $LE$ is the latent heat flux. How that demand is realized, and whether it is imposed at all, is the responsibility of the [`AbstractGroundHeatFlux`](@ref) sub-process.
+where $G_0$ is the ground heat flux *demanded* by the SEB, $R_{\text{net}}$ is the net radiation budget, $H$ is the sensible heat flux, and $LE$ is the latent heat flux. How that demand is realized, and whether it is imposed at all, is the responsibility of the [`AbstractGroundHeatFlux`](@ref) sub-process.
 
 ```@docs; canonical = false
 AbstractGroundHeatFlux
@@ -37,7 +37,7 @@ DiagnosedGroundHeatFlux
 
 [`DiagnosedGroundHeatFlux`](@ref) closes the surface energy balance internally. How the corresponding heat flux is calculated depends on the associated skin temperature scheme:
 
-- With [`PrescribedSkinTemperature`](@ref), there is no separate conduction target, so the ground heat flux is simply equal to the demand, $G = G^\star = R_{\text{net}} + H + LE$.
+- With [`PrescribedSkinTemperature`](@ref), there is no separate conduction target, so the ground heat flux is simply equal to the demand, $G = G_0 = R_{\text{net}} + H + LE$.
 - With [`ImplicitSkinTemperature`](@ref), the stored flux is the explicit bare-ground conductive flux evaluated at the current skin temperature, $G = 2\kappa_s (T_g - T_s) / \Delta z_1$. This coincides with the demand only at convergence of the skin temperature solve (see [Skin temperature](@ref "Skin temperature")).
 
 ```@example ghf
