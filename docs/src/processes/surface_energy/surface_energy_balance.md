@@ -177,10 +177,3 @@ compute_snow_melt_energy_flux!
 compute_skin_temperature!
 compute_snow_top_fluxes!
 ```
-
-## References
-
-```@bibliography
-Pages = ["surface_energy_balance.md"]
-Canonical = false
-```
