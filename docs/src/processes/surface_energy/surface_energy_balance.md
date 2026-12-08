@@ -76,7 +76,7 @@ The snow-covered tile solves
 ```math
 R_{\text{net}}^{sn}(T_s^{sn}) + H^{sn}(T_s^{sn}) + LE^{sn}(T_s^{sn}) = G^{sn}(T_s^{sn}, T_{\text{snow}})
 ```
-with the snow albedo and emissivity, the sublimation latent heat flux, and the conduction $G^{sn}$ into the snowpack, and its skin temperature is limited to the melting point, $T_s^{sn} = \min(\hat{T}_s^{sn}, 0\,°\text{C})$ (see [Skin temperature](@ref "Skin temperature")).
+with the albedo and emissivity of the snow and the canopy above it (see [Albedo and emissivity](@ref)), the sublimation latent heat flux, and the conduction $G^{sn}$ into the snowpack, and its skin temperature is limited to the melting point, $T_s^{sn} = \min(\hat{T}_s^{sn}, 0\,°\text{C})$ (see [Skin temperature](@ref "Skin temperature")).
 The energy delivered to the top of the snowpack is the demand $Q_{\text{top}} = R_{\text{net}}^{sn} + H^{sn} + LE^{sn}$ at $T_s^{sn}$, which includes the surface-melt surplus whenever the limit is active.
 This is the sequence of Noah-MP [niuCommunityNoahLand2011](@cite), which solves separate energy balances for its vegetated and bare fractions and resets a snow-covered ground temperature above freezing to the freezing point; JULES [bestJointUKLand2011](@cite) likewise solves one surface temperature per tile and resets a snow tile above the melting point to the melting point.
 
