@@ -78,7 +78,6 @@ R_{\text{net}}^{sn}(T_s^{sn}) + H^{sn}(T_s^{sn}) + LE^{sn}(T_s^{sn}) = G^{sn}(T_
 ```
 with the albedo and emissivity of the snow and the canopy above it (see [Albedo and emissivity](@ref)), the sublimation latent heat flux, and the conduction $G^{sn}$ into the snowpack, and its skin temperature is limited to the melting point, $T_s^{sn} = \min(\hat{T}_s^{sn}, 0\,°\text{C})$ (see [Skin temperature](@ref "Skin temperature")).
 The energy delivered to the top of the snowpack is the demand $Q_{\text{top}} = R_{\text{net}}^{sn} + H^{sn} + LE^{sn}$ at $T_s^{sn}$, which includes the surface-melt surplus whenever the limit is active.
-This is the sequence of Noah-MP [niuCommunityNoahLand2011](@cite), which solves separate energy balances for its vegetated and bare fractions and resets a snow-covered ground temperature above freezing to the freezing point; JULES [bestJointUKLand2011](@cite) likewise solves one surface temperature per tile and resets a snow tile above the melting point to the melting point.
 
 The tiles are not separate processes but variable namespaces of the same `SurfaceEnergyBalance`, declared by the two-argument `variables(seb, snow)`: the auxiliary variables of the surface energy balance are replicated in the namespaces `snow_free` and `snow`, and its inputs (for example `ground_temperature`) stay at the root, shared by both tiles.
 The tile fields are addressed as, for example, `state.snow_free.skin_temperature` and `state.snow.skin_temperature`, or by the namespaced paths `:snow_free => :skin_temperature` and `:snow => :skin_temperature`.
