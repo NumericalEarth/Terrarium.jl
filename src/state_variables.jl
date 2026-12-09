@@ -137,16 +137,25 @@ Reset all input `Field`s in `state` to the defaults declared by the correspondin
 unchanged. This is called by `initialize!(::ModelIntegrator)` with the variables of the current model,
 before any [`InputSource`](@ref)s are applied, so that defaults always reflect the current model
 parameters while input sources take precedence over them.
+
+`vars` is the raw variable tuple returned by `variables(model)`; the input variables are selected with
+[`input_variables`](@ref) rather than by constructing a [`Variables`](@ref) container, and the tuples are
+traversed with `fastiterate`, so that this method stays type stable and free of dynamic dictionary
+operations and can be differentiated through with Enzyme.
 """
-function reset_inputs!(state::StateVariables, vars::Variables)
-    for (name, var) in vars.inputs
+function reset_inputs!(state::StateVariables, vars::Tuple)
+    # `fastiterate` unrolls the heterogeneous tuples; a `for` loop would iterate through a
+    # type-unstable `getindex`, and Enzyme then silently drops the derivative of a `Float32` default.
+    fastiterate(input_variables(vars)) do var
+        name = varname(var)
         if !isnothing(var.default) && hasproperty(getfield(state, :inputs), name)
             set!(getproperty(getfield(state, :inputs), name), var.default)
         end
     end
-    for (name, ns) in vars.namespaces
+    fastiterate(filter(var -> isa(var, Namespace), vars)) do ns
+        name = varname(ns)
         if hasproperty(getfield(state, :namespaces), name)
-            reset_inputs!(getproperty(getfield(state, :namespaces), name), Variables(variables(ns)))
+            reset_inputs!(getproperty(getfield(state, :namespaces), name), variables(ns))
         end
     end
     return nothing
@@ -637,34 +646,18 @@ end
 
 # helper function e.g. for usage with Enzyme
 function Base.fill!(state::StateVariables{NF}, value) where {NF}
-    for progname in prognostic_names(state)
-        fill!(getproperty(state.prognostic, progname), NF(value))
-    end
-    for tendname in keys(state.tendencies)
-        fill!(getproperty(state.tendencies, tendname), NF(value))
-    end
-    for auxname in keys(state.auxiliary)
-        fill_field!(getproperty(state.auxiliary, auxname), NF(value))
-    end
+    fastiterate(field -> fill!(field, NF(value)), getfield(state, :prognostic))
+    fastiterate(field -> fill!(field, NF(value)), getfield(state, :tendencies))
+    fastiterate(field -> fill_field!(field, NF(value)), getfield(state, :auxiliary))
     return nothing
 end
 
 function Base.copyto!(state::SV, other::SV) where {SV <: StateVariables}
-    for progname in prognostic_names(state)
-        copyto!(getproperty(state.prognostic, progname), getproperty(other.prognostic, progname))
-    end
-    for tendname in prognostic_names(state)
-        copyto!(getproperty(state.tendencies, tendname), getproperty(other.tendencies, tendname))
-    end
-    for auxname in auxiliary_names(state)
-        copyto_field!(getproperty(state.auxiliary, auxname), getproperty(other.auxiliary, auxname))
-    end
-    for inputname in input_names(state)
-        copyto!(getproperty(state.inputs, inputname), getproperty(other.inputs, inputname))
-    end
-    for nsname in namespace_names(state)
-        copyto!(getproperty(state.namespaces, nsname), getproperty(other.namespaces, nsname))
-    end
+    fastiterate(copyto!, getfield(state, :prognostic), getfield(other, :prognostic))
+    fastiterate(copyto!, getfield(state, :tendencies), getfield(other, :tendencies))
+    fastiterate(copyto_field!, getfield(state, :auxiliary), getfield(other, :auxiliary))
+    fastiterate(copyto!, getfield(state, :inputs), getfield(other, :inputs))
+    fastiterate(copyto!, getfield(state, :namespaces), getfield(other, :namespaces))
     set!(state.clock, other.clock)
     return nothing
 end
