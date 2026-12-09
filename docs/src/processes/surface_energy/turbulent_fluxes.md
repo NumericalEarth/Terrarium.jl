@@ -33,11 +33,11 @@ Sensible heat is transported by the mean wind and turbulent eddies using bulk ae
 
 ```math
 \begin{equation}
-H_s = c_a \rho_a \frac{\Delta T}{r_a}
+H = c_a \rho_a \frac{\Delta T}{r_a}
 \end{equation}
 ```
 
-where $c_a$ is the specific heat capacity of moist air (J/kg/K) and $\rho_a$ is the moist air density (kg/m³), both computed dynamically based on the local atmosphere state using `Thermodynamics.jl`. $\Delta T = T_s - T_a$ is the temperature difference (K) (positive if surface warmer than air), and $r_a$ is the aerodynamic resistance (s/m). $H_s$ is **positive when surface is warmer than air** (heat flows upward), and **negative when surface is cooler** (heat flows downward).
+where $c_a$ is the specific heat capacity of moist air (J/kg/K) and $\rho_a$ is the moist air density (kg/m³), both computed dynamically based on the local atmosphere state using `Thermodynamics.jl`. $\Delta T = T_s - T_a$ is the temperature difference (K) (positive if surface warmer than air), and $r_a$ is the aerodynamic resistance (s/m). $H$ is **positive when surface is warmer than air** (heat flows upward), and **negative when surface is cooler** (heat flows downward).
 
 
 ### Latent heat flux
@@ -63,11 +63,11 @@ The latent heat flux is then computed as:
 
 ```math
 \begin{equation}
-H_l = L \rho_a \frac{\Delta q}{r_a}
+LE = L \rho_a \frac{\Delta q}{r_a}
 \end{equation}
 ```
 
-where $L$ is the latent heat of vaporization or sublimation (J/kg). $H_l$ represents energy lost due to evaporation, transpiration, or sublimation. While negative values of $H_l$ are theoretically possible when $\Delta q$ is negative, condensation is currently neglected so mass will not be conserved under such conditions.
+where $L$ is the latent heat of vaporization or sublimation (J/kg). $LE$ represents energy lost due to evaporation, transpiration, or sublimation. While negative values of $LE$ are theoretically possible when $\Delta q$ is negative, condensation is currently neglected so mass will not be conserved under such conditions.
 
 The latent heat flux is directly tied to:
 - **Vegetation**: Transpiration through stomata (see [Photosynthesis](@ref))
@@ -105,7 +105,15 @@ compute_sensible_heat_flux
 The latent heat flux is computed via a unified interface for both standalone flux calculations as well as coupling with [`evapotranpsiration`](@ref "Evapotranspiration"):
 
 ```@docs; canonical = false
-compute_latent_heat_flux
+compute_latent_heat_flux(i, j, grid, fields, tur::DiagnosedTurbulentFluxes, skinT::AbstractSkinTemperature, constants::PhysicalConstants, atmos::AbstractAtmosphere, surface_hydrology::Optional{AbstractSurfaceHydrology}, args...)
+compute_latent_heat_flux(::DiagnosedTurbulentFluxes, Q_h, ρₐ, L)
+```
+
+With snow, the latent heat flux is computed per surface tile, as the evapotranspiration flux on the snow-free tile and the sublimation flux on the snow-covered tile, each at the skin temperature of the tile; the grid-cell latent heat flux is their area-weighted mean, formed by the aggregation of [`solve_surface_energy_balance!`](@ref):
+
+```@docs; canonical = false
+compute_latent_heat_flux(i, j, grid, fields, ::SnowFree, tur::DiagnosedTurbulentFluxes{NF}, skinT::AbstractSkinTemperature, constants::PhysicalConstants, atmos::AbstractAtmosphere, surface_hydrology::Optional{AbstractSurfaceHydrology}, snow::Optional{AbstractSnow}) where {NF}
+compute_latent_heat_flux(i, j, grid, fields, ::SnowCovered, tur::DiagnosedTurbulentFluxes{NF}, skinT::AbstractSkinTemperature, constants::PhysicalConstants, atmos::AbstractAtmosphere, surface_hydrology::Optional{AbstractSurfaceHydrology}, snow::AbstractSnow) where {NF}
 ```
 
 ```@docs; canonical = false
@@ -118,7 +126,7 @@ specific_humidity_difference
 
 ## Kernel functions
 
-The fused surface-energy-balance kernel stores the turbulent fluxes through [`compute_turbulent_fluxes!`](@ref): the [`DiagnosedTurbulentFluxes`](@ref) variant computes and stores the sensible and latent heat fluxes, while the [`PrescribedTurbulentFluxes`](@ref) variant is a no-op because the fluxes are supplied as input fields.
+The fused surface-energy-balance kernels store the turbulent fluxes of each surface tile through [`compute_turbulent_fluxes!`](@ref): the [`DiagnosedTurbulentFluxes`](@ref) variant computes and stores the sensible and latent heat fluxes, while the [`PrescribedTurbulentFluxes`](@ref) variant is a no-op because the fluxes are supplied as input fields. The standalone `compute_auxiliary!` launch above operates on the grid-cell state and is valid only without snow.
 
 ```@docs; canonical = false
 compute_turbulent_fluxes!

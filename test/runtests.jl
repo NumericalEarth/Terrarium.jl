@@ -72,6 +72,7 @@ if MAIN_TESTS
         include("snow/snow_properties_tests.jl")
         include("snow/snow_energy_tests.jl")
         include("snow/snow_model_tests.jl")
+        include("snow/snow_melt_tests.jl")
     end
 
     @testset "Vegetation model and processes" begin

@@ -218,8 +218,9 @@ end
 
 @testset "LandModel: latent flux partitioned between ground evaporation and sublimation" begin
     # The surface latent flux is split by snow-covered fraction: ground evaporation over (1 − f_snow),
-    # snow sublimation over f_snow. The ground evaporation is scaled at its source by (1 − f_snow), so the
-    # stored `evaporation_ground` must equal (1 − f_snow)·g·Δq(T_skin) — no double-counting with sublimation.
+    # snow sublimation over f_snow. The snow-free tile evaporates g·Δq(Tₛˢᶠ) per unit snow-free area, and the
+    # stored grid-cell `evaporation_ground` is its mean (1 − f_snow)·g·Δq(Tₛˢᶠ), so there is no double-counting
+    # with the sublimation.
     grid = ColumnGrid(CPU(), ExponentialSpacing(Δz_max = 1.0, N = 50))
     soil = SoilEnergyWaterCarbon(eltype(grid); hydrology = SoilHydrology(eltype(grid), RichardsEq()))
     inits = (
@@ -230,21 +231,28 @@ end
     integrator = initialize(land; initializers = inits)
     Terrarium.closure!(integrator.state, land)
     compute_auxiliary!(integrator.state, land)
+    # the surface energy balance recomputes the snow-free tile evaporation and forms the grid-cell means
+    compute_boundary_conditions!(integrator.state, land)
     constants = land.constants
     f = Array(interior(integrator.state.snow_cover_fraction))
     E = Array(interior(integrator.state.evaporation_ground))
     g = Array(interior(integrator.state.ground_evaporation_conductance))
-    Ts = Array(interior(integrator.state.skin_temperature))
+    # With snow, ground evaporation belongs to the snow-free surface tile and is evaluated at its own skin
+    # temperature (the grid-cell `skin_temperature` is the radiative temperature of both tiles)
+    Ts = Array(interior(integrator.state.snow_free.skin_temperature))
     p = Array(interior(integrator.state.air_pressure))
     q_air = Array(interior(integrator.state.specific_humidity))
     ρ_air = Terrarium.air_density(1, 1, grid, integrator.state, land.atmosphere, constants)
     ρ_w = constants.material.density_water
-    # unscaled bulk-aerodynamic ground evaporation g·Δq(T_skin); the stored flux is this scaled by (1 − f)
+    # unscaled bulk-aerodynamic ground evaporation g·Δq(T_skin) at the snow-free skin temperature; the stored
+    # flux is this scaled by (1 − f)
     Δq = Terrarium.specific_humidity_difference.(Ref(constants.thermodynamics), p, q_air, Ts)
     # ratio of air to water density
     r = ρ_air / ρ_w
     @test all(f .> 0.8)                                                # 0.5 m SWE -> f = 0.5/(0.5 + 0.1) ≈ 0.83 (W_ref = 0.1 m)
-    @test all(isapprox.(E, (1 .- f) .* g .* Δq .* r; rtol = 1.0e-6))   # ground evaporation scaled by (1 − f_snow)
+    E_sf = Array(interior(integrator.state.snow_free.evaporation_ground))
+    @test all(isapprox.(E_sf, g .* Δq .* r; rtol = 1.0e-6))            # snow-free tile evaporation, unscaled
+    @test all(isapprox.(E, (1 .- f) .* g .* Δq .* r; rtol = 1.0e-6))   # grid-cell mean scaled by (1 − f_snow)
     @test all(isfinite.(interior(integrator.state.sublimation)))
     @test all(isfinite.(interior(integrator.state.latent_heat_flux)))
 end
@@ -357,10 +365,11 @@ end
 end
 
 @testset "LandModel: soil + snow column energy balance closes against the atmosphere-side flux" begin
-    # The column (soil + snow) must lose exactly G₀, the conductive flux delivered to the skin and passed on
-    # to the atmosphere. G₀ is not stored directly; it is reconstructed from the area-weighted conduction
-    # G₀ = (1 − f)·G + f·S, with G = `ground_heat_flux` (per unit bare area), f = `snow_cover_fraction`, and
-    # f·S = `snow_surface_heat_flux` (the cell-mean snow-top flux). Precipitation is zero, so there is no
+    # The column (soil + snow) must lose exactly G₀, the flux delivered to the surface and passed on to the
+    # atmosphere. G₀ is not stored directly; it is reconstructed from the area-weighted tile fluxes
+    # G₀ = (1 − f)·G + f·Q_top, with G = `ground_heat_flux` (the snow-free tile's conduction, per unit bare area),
+    # f = `snow_cover_fraction`, and f·Q_top = `snow_surface_heat_flux` (the cell-mean snow-top flux, the demand
+    # of the snow-covered tile). Precipitation is zero, so there is no
     # precipitation enthalpy term. The snow energy tendency also contains the advective sublimation
     # correction Q_subl = ρ_w·L_sl·E_subl (applied while W > 0), which is not part of G₀ and is added to
     # the budget. The soil bottom boundary is the default (zero-flux) condition. Forward Euler `timestep!`

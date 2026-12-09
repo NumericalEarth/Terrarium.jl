@@ -27,7 +27,7 @@ using Test
             set!(state.saturation_water_ice, saturation)
             Terrarium.initialize!(state, grid, soil, constants)
             compute_auxiliary!(state, grid, soil, constants)
-            compute_auxiliary!(state, grid, albedo, nothing, nothing, soil)
+            compute_auxiliary!(state, grid, albedo, soil)
             return interior(state.albedo)[1, 1, 1]
         end
 
@@ -48,18 +48,18 @@ using Test
         state = StateVariables(vars, grid)
 
         set!(state.snow_cover_fraction, 0.5)
-        compute_auxiliary!(state, grid, albedo, nothing, snow)
+        compute_auxiliary!(state, grid, albedo, nothing, nothing, snow)
         @test all(state.albedo .≈ 0.5 * albedo.dry_ground_albedo + 0.5 * snow.albedo.snow_albedo)
         @test all(state.emissivity .≈ 0.5 * albedo.ground_emissivity + 0.5 * snow.albedo.snow_emissivity)
 
         # full snow cover recovers the snow endpoints; bare cover recovers the background
         set!(state.snow_cover_fraction, 1.0)
-        compute_auxiliary!(state, grid, albedo, nothing, snow)
+        compute_auxiliary!(state, grid, albedo, nothing, nothing, snow)
         @test all(state.albedo .≈ snow.albedo.snow_albedo)
         @test all(state.emissivity .≈ snow.albedo.snow_emissivity)
 
         set!(state.snow_cover_fraction, 0.0)
-        compute_auxiliary!(state, grid, albedo, nothing, snow)
+        compute_auxiliary!(state, grid, albedo, nothing, nothing, snow)
         @test all(state.albedo .≈ albedo.dry_ground_albedo)
     end
 
@@ -71,19 +71,19 @@ using Test
 
         # half of the maximum leaf area index gives a vegetated fraction of one half
         set!(state.leaf_area_index, traits.maximum_leaf_area_index / 2)
-        compute_auxiliary!(state, grid, albedo, vegetation)
+        compute_auxiliary!(state, grid, albedo, nothing, vegetation)
         @test all(state.albedo .≈ 0.5 * albedo.dry_ground_albedo + 0.5 * traits.albedo)
         @test all(state.emissivity .≈ 0.5 * albedo.ground_emissivity + 0.5 * traits.emissivity)
 
         # leaf area beyond the maximum saturates at full vegetation cover
         set!(state.leaf_area_index, 2 * traits.maximum_leaf_area_index)
-        compute_auxiliary!(state, grid, albedo, vegetation)
+        compute_auxiliary!(state, grid, albedo, nothing, vegetation)
         @test all(state.albedo .≈ traits.albedo)
         @test all(state.emissivity .≈ traits.emissivity)
 
         # no leaf area recovers the background
         set!(state.leaf_area_index, 0.0)
-        compute_auxiliary!(state, grid, albedo, vegetation)
+        compute_auxiliary!(state, grid, albedo, nothing, vegetation)
         @test all(state.albedo .≈ albedo.dry_ground_albedo)
     end
 

@@ -16,8 +16,9 @@ dynamics are allowed except in very special cases where they must be clearly doc
 ## Language & Environment
 
 - **Julia 1.10+** | CPU and GPU (CUDA)
-- **Key packages**: KernelAbstractions.jl, CUDA.jl, Enzyme.jl
+- **Key packages**: KernelAbstractions.jl, CUDA.jl, Oceananigans.jl, Enzyme.jl
 - **Style**: Explicit imports for source code; `using Terrarium` for examples/tests
+- When running with a different Julia version than what is listed in the environment's `Manifest.toml`, always backup the existing `Manifest.toml` and rename the new one to be version-specific (`Manifest-v1.<minor>.toml`)
 
 ## Testing
 
@@ -31,6 +32,7 @@ dynamics are allowed except in very special cases where they must be clearly doc
   include("test/soil/soil_energy_tests.jl")
   ```
 - To run the full suite, use `julia --project=. -e 'using Pkg; Pkg.test()'`.
+- Run all local tests, except for Enzyme tests, with the **latest release version of Julia** (`julia +release` with juliaup)
 - Only run the Enzyme (`Pkg.test(; test_args=["enzyme"])`) or Reactant (`test/reactant/`) test suites
   locally after directly editing the respective extension modules or unit tests, or when explicitly requested.
   These tests should otherwise be left to the CI/CD pipeline.
@@ -295,6 +297,9 @@ the plan document itself):
   that are made on-the-fly during development.
 - Give each revision in the log a number and a date, and record the model name and version (if known)
  for that revision, since a plan may be revised by a different model than the one that drafted it. **A human must approve each revision before changing any code**.
+- The revision log need not include every user prompt in the transcript, only the final prompt initiating the revision
+- If the plan involves phases, human review and feedback should be given after each phase unless otherwise instructed
+- If instructed to implement multiple phases, each phase should consist of at least one separate commit
 - Leave completed or abandoned implementation plans in `docs/dev/plans` with an updated status; they are moved to `docs/dev/plans/archive` when a new version is released
 
 Write plan prose with a line break at the end of every sentence (one sentence per line) rather than wrapping at an arbitrary column width.
@@ -315,7 +320,7 @@ The remainder of the plan document may be adapted on a case-by-case basis but sh
 
 ## Revision log
 
-> User prompts here
+> Final user prompt instructing the revision here
 ```
 
 ## Further Reading

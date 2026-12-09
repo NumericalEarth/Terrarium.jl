@@ -415,6 +415,8 @@ temperature_series = FieldTimeSeries(output_file, "temperature")
 temperature_series[end]  # Extract temperature Field at the last saved time
 ```
 
+Variables declared inside a namespace are fields of a nested state and are passed to an output writer like any other field, under a name of your choice. For example, in a [`LandModel`](@ref) with snow, the surface energy balance is split into a snow-free and a snow-covered surface tile (see [Surface energy balance](@ref surface_energy_balance_docs)), whose skin temperatures are the namespaced fields `integrator.state.snow_free.skin_temperature` and `integrator.state.snow.skin_temperature` (the paths `:snow_free => :skin_temperature` and `:snow => :skin_temperature`), while the root `integrator.state.skin_temperature` holds the radiative skin temperature of the grid cell. To save all three, pass them as, e.g., `(skin_temperature = integrator.state.skin_temperature, skin_temperature_snow_free = integrator.state.snow_free.skin_temperature, skin_temperature_snow = integrator.state.snow.skin_temperature)`. The other tile fields (the radiative and turbulent fluxes, `albedo`, and `emissivity` of each tile, as well as the evapotranspiration fluxes of the snow-free tile and the `sublimation` of the snow-covered tile) are accessed in the same way.
+
 Output writers can also accept subtypes `AbstractSchedule` via the `schedule` keyword. Schedules determine the frequency and aggregation of the output `Field`s:
 
 | Schedule type | Description |

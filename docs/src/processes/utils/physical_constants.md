@@ -126,5 +126,9 @@ stefan_boltzmann
 ```
 
 ```@docs; canonical = false
+inverse_stefan_boltzmann
+```
+
+```@docs; canonical = false
 psychrometric_constant
 ```
