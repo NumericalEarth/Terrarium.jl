@@ -377,10 +377,11 @@ end
         bgc::AbstractSoilBiogeochemistry,
         constants::PhysicalConstants,
         evtr::Optional{AbstractEvapotranspiration},
-        timestepping::Timestepping = Explicit()
+        timestepping::Timestepping = Explicit(),
+        pressure_head_bcs::Optional{NamedTuple} = nothing
     )
     # Compute volumetic water content tendency
-    ∂θ∂t = compute_volumetric_water_content_tendency(i, j, k, grid, clock, fields, hydrology, constants, evtr, timestepping)
+    ∂θ∂t = compute_volumetric_water_content_tendency(i, j, k, grid, clock, fields, hydrology, constants, evtr, timestepping, pressure_head_bcs)
     # Get porosity
     por = porosity(i, j, k, grid, fields, strat, bgc)
     # Rescale by porosity to get saturation tendency
@@ -399,7 +400,8 @@ the porosity and is thus not the same as the saturation tendency.
         hydrology::SoilHydrology{NF},
         constants::PhysicalConstants,
         evtr::Optional{AbstractEvapotranspiration},
-        ::Timestepping = Explicit()
+        ::Timestepping = Explicit(),
+        pressure_head_bcs::Optional{NamedTuple} = nothing
     ) where {NF}
     # Compute divergence of water fluxes due to forcings only
     ET_loss = forcing(i, j, k, grid, clock, fields, evtr, hydrology, constants) # ET forcing
