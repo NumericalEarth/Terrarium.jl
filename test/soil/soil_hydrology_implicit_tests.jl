@@ -5,7 +5,7 @@ module SoilHydrologyImplicitRichardsTests
 using Terrarium
 using Test
 
-using Oceananigans.BoundaryConditions: GradientBoundaryCondition, ValueBoundaryCondition, fill_halo_regions!
+using Oceananigans.BoundaryConditions: GradientBoundaryCondition, ValueBoundaryCondition, IMEXFluxBoundaryCondition, fill_halo_regions!
 using Terrarium: merge_boundary_conditions, update_state!, cell_diffusion_timescale, reset_tendencies!,
     get_hydrology, get_stratigraphy, get_biogeochemistry, get_energy_balance, get_swrc, default_timestepping, implicit_operator, Δzᵃᵃᶜ
 
@@ -85,14 +85,23 @@ dividing_dt(duration, Δt_max) = duration / ceil(duration / Δt_max)
     # cell diffusion timescale: implicit Richards imposes no restriction
     @test isfinite(cell_diffusion_timescale(explicit))
     @test cell_diffusion_timescale(integrator) == Inf
-    # value boundary conditions on the pressure head are rejected; gradient conditions are supported
+    # value boundary conditions on the pressure head are integrated implicitly, with implicit boundary fluxes;
+    # gradient conditions need none
     model = SoilModel(grid; soil = richards_soil(NF), timestepper = implicit_timestepper(NF))
+    water_operator(integrator) = integrator.state.timestepper_cache.implicit.operator.operators.saturation_water_ice
     value_bc = (pressure_head = (bottom = ValueBoundaryCondition(NF(-1)),),)
-    @test_throws ArgumentError initialize(model; boundary_conditions = value_bc, initializers = (saturation_water_ice = 0.6,))
+    value_integrator = initialize(model; boundary_conditions = value_bc, initializers = (saturation_water_ice = 0.6,))
+    @test water_operator(value_integrator).boundary isa Terrarium.ImplicitBoundaryFlux
+    # only the water operator carries the implicit boundary fluxes; the heat operator has none
+    @test isnothing(value_integrator.state.timestepper_cache.implicit.operator.operators.internal_energy.boundary)
     gradient_bc = (pressure_head = (bottom = GradientBoundaryCondition(NF(1)),),)
-    @test initialize(model; boundary_conditions = gradient_bc, initializers = (saturation_water_ice = 0.6,)) isa ModelIntegrator
-    # the same value condition is fine under explicit time stepping
+    gradient_integrator = initialize(model; boundary_conditions = gradient_bc, initializers = (saturation_water_ice = 0.6,))
+    @test isnothing(water_operator(gradient_integrator).boundary)
+    # the same value condition is integrated explicitly by an explicit timestepper
     @test initialize(SoilModel(grid; soil = richards_soil(NF), timestepper = ForwardEuler(NF)); boundary_conditions = value_bc, initializers = (saturation_water_ice = 0.6,)) isa ModelIntegrator
+    # a value condition on the pressure head and an IMEX flux condition on the saturation at the same face are rejected
+    both_bc = merge_boundary_conditions(value_bc, (saturation_water_ice = (bottom = IMEXFluxBoundaryCondition(NF(0), NF(-1.0e-6)),),))
+    @test_throws ArgumentError initialize(model; boundary_conditions = both_bc, initializers = (saturation_water_ice = 0.6,))
     # the minimum moisture capacity of the implicit solve is a property of the hydraulic properties
     @test Terrarium.minimum_moisture_capacity(ConstantSoilHydraulics(NF)) == 1.0e-5
     @test Terrarium.minimum_moisture_capacity(SoilHydraulicsSURFEX(NF; minimum_moisture_capacity = 1.0e-4)) == 1.0e-4
@@ -423,6 +432,121 @@ end
     end
     @test all(isfinite, interior(integrator.state.temperature))
     @test all(0 .<= interior(integrator.state.saturation_water_ice) .<= 1)
+end
+
+# Value conditions on the total head `Ψ` (matric, hydrostatic, and elevation head relative to the surface): a water
+# table at the elevation `z_wt = -1.5` m, half a meter below the 1 m column (`Ψ = z_wt` at the bottom face), a wet
+# surface with a matric potential of -0.3 m (`Ψ = -0.3` at the top face), and a ponded surface (`Ψ = 0` at the top
+# face), which saturates the top cell
+const TOTAL_HEAD_CASES = (
+    water_table = (bc = (pressure_head = (bottom = ValueBoundaryCondition(-1.5),),), saturation = 0.5, side = :bottom, saturates = false),
+    wet_surface = (bc = (pressure_head = (top = ValueBoundaryCondition(-0.3),),), saturation = 0.4, side = :top, saturates = false),
+    ponded = (bc = (pressure_head = (top = ValueBoundaryCondition(0.0),),), saturation = 0.4, side = :top, saturates = true),
+)
+
+# The explicit reference is only usable away from saturation (see the infiltration test above), so the ponded case
+# is compared with the explicit reference only through its conservation and boundedness below.
+@testset "Implicit Richards: explicit reproduction with a prescribed total head ($name)" for (name, case) in pairs(Base.structdiff(TOTAL_HEAD_CASES, (; ponded = nothing)))
+    NF = Float64
+    grid = ColumnGrid(CPU(), NF, UniformSpacing(Δz = 0.05, N = 20))
+    duration = 6 * 3600.0
+    kwargs = (saturation = case.saturation, extra_boundary_conditions = case.bc, soil_kwargs = (saturated_conductivity = 2.0e-6,))
+    # explicit reference at a tenth of the diffusive limit of the wettest state in the run
+    τ = cell_diffusion_timescale(build_water_column(grid, ForwardEuler(NF); kwargs..., saturation = 0.95))
+    Δt_reference = dividing_dt(duration, τ / 10)
+    reference = run_for!(build_water_column(grid, ForwardEuler(NF); kwargs...), Δt_reference, duration)
+    s_reference = saturation_profile(reference)
+    # the boundary flux has moved water into the column
+    @test column_water(reference) > POROSITY * case.saturation * 1.0 + 1.0e-3
+    # at the reference step, IMEX and forward Euler agree to first order
+    implicit_small = run_for!(build_water_column(grid, implicit_timestepper(NF); kwargs...), Δt_reference, duration)
+    small_difference = maximum(abs, saturation_profile(implicit_small) .- s_reference)
+    # at large steps, IMEX converges to the explicit reference at first order
+    errors = map((1800.0, 900.0)) do Δt
+        integrator = run_for!(build_water_column(grid, implicit_timestepper(NF); kwargs...), Δt, duration)
+        maximum(abs, saturation_profile(integrator) .- s_reference)
+    end
+    @info "Implicit Richards with a prescribed total head ($name)" τ Δt_reference small_difference errors
+    @test small_difference < 0.01
+    @test errors[1] < 0.1
+    @test 1.4 < errors[1] / errors[2] < 2.6
+end
+
+@testset "Implicit Richards: mass conservation with a prescribed total head ($name)" for (name, case) in pairs(TOTAL_HEAD_CASES)
+    NF = Float64
+    grid = ColumnGrid(CPU(), NF, UniformSpacing(Δz = 0.05, N = 20))
+    ground_grid = ground_domain(grid)
+    Nz = 20
+    Δt = 3600.0
+    side = case.side == :top ? Terrarium.BoundaryConditions.Top() : Terrarium.BoundaryConditions.Bottom()
+    face = case.side == :top ? Nz + 1 : 1
+    for iterations in (1, 2), explicit in (ForwardEuler, Heun)
+        integrator = build_water_column(
+            grid, implicit_timestepper(NF; iterations, explicit);
+            saturation = case.saturation, extra_boundary_conditions = case.bc, soil_kwargs = (saturated_conductivity = 2.0e-6,)
+        )
+        (; state) = integrator
+        implicit_cache = state.timestepper_cache.implicit
+        operator = implicit_cache.operator.operators.saturation_water_ice
+        workspace = implicit_cache.workspaces.saturation_water_ice
+        conserved = true
+        recorded = true
+        inflow = 0.0
+        for _ in 1:24
+            W⁰ = column_water(integrator)
+            timestep!(integrator, Δt)
+            # pressure head of the final linear solve, from the coefficients and right-hand side of the final iteration
+            Ψ_solved = Field{Center, Center, Center}(ground_grid)
+            Terrarium.solve!(Ψ_solved, operator, workspace.rhs, Δt)
+            # realized Darcy flux (m/s, positive upward) through the value-condition face, into the column
+            F = Terrarium.compute_implicit_boundary_flux(1, 1, ground_grid, operator.boundary, side, Ψ_solved)
+            F_in = case.side == :top ? -F : F
+            inflow += Δt * F_in
+            ΔW = column_water(integrator) - W⁰
+            # with a ponded surface, the closure discards the water that the step moves into the saturated top cell
+            # beyond saturation (a standalone soil has no surface water pool), so the column gains at most the inflow
+            conserved &= case.saturates ? ΔW <= Δt * F_in * (1 + 1.0e-9) + 1.0e-14 : isapprox(ΔW, Δt * F_in; rtol = 1.0e-9, atol = 1.0e-14)
+            # the heat step advects heat with the realized flux, which is recorded in `water_flux`
+            recorded &= interior(state.water_flux)[1, 1, face] ≈ F
+        end
+        @test conserved
+        @test recorded
+        @test inflow > 0
+        s = saturation_profile(integrator)
+        @test all(isfinite, s)
+        @test all(0 .<= s .<= 1)
+    end
+end
+
+@testset "Implicit Richards: explicit tendency and outflow timescale skip value conditions" begin
+    NF = Float64
+    Δz = 0.05
+    grid = ColumnGrid(CPU(), NF, UniformSpacing(; Δz, N = 20))
+    # a water table far below a wet column drains it through the bottom face
+    drainage_head = (pressure_head = (bottom = ValueBoundaryCondition(NF(-3)),),)
+    kwargs = (saturation = 0.8, extra_boundary_conditions = drainage_head)
+    implicit = build_water_column(grid, implicit_timestepper(NF); kwargs...)
+    (; state, model) = implicit
+    update_state!(state, model, implicit.inputs; compute_tendencies = true)
+    # the flux through the value-condition face is carried by the implicit operator, not the explicit tendency
+    @test all(iszero, interior(state.tendencies.saturation_water_ice))
+    class = timestepping(state, Val(:saturation_water_ice))
+    @test Terrarium.water_outflow_timescale(state, get_grid(model), get_hydrology(model.soil), model.soil, model.constants, nothing, class) == Inf
+    # under explicit time stepping, the value-condition flux drains the bottom cell explicitly
+    explicit = build_water_column(grid, ForwardEuler(NF); kwargs...)
+    update_state!(explicit.state, explicit.model, explicit.inputs; compute_tendencies = true)
+    @test interior(explicit.state.tendencies.saturation_water_ice)[1, 1, 1] < 0
+    # kernel function: no explicit Darcy flux through a value-condition face; for any other condition, the flux
+    # implied by the halo (here filled by the value condition at the bottom)
+    hydrology, strat, bgc = get_hydrology(model.soil), get_stratigraphy(model.soil), get_biogeochemistry(model.soil)
+    fields = get_fields(state, hydrology, strat, bgc)
+    value_bcs = (bottom = ValueBoundaryCondition(NF(-3)), top = ValueBoundaryCondition(NF(0)))
+    gradient_bcs = (bottom = GradientBoundaryCondition(NF(1)), top = GradientBoundaryCondition(NF(1)))
+    for k in (1, 20)
+        @test Terrarium.compute_boundary_darcy_flux_divergence(1, 1, k, get_grid(model), fields, value_bcs) == 0
+    end
+    # downward drainage through the bottom face: a positive divergence of the Darcy flux in the bottom cell
+    @test Terrarium.compute_boundary_darcy_flux_divergence(1, 1, 1, get_grid(model), fields, gradient_bcs) > 0
 end
 
 end # module SoilHydrologyImplicitRichardsTests
