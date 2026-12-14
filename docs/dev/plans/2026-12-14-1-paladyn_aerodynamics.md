@@ -1,0 +1,575 @@
+# Prescribed and stability-dependent aerodynamic resistance following PALADYN
+
+> Status: **in progress**. Plan approved; Phase 1 implementation started.
+
+Date of initial draft: 2026-12-14
+
+Author: Claude Opus 5.5 (claude-opus-5-5), Claude Code
+
+Reviewer: Brian Groenke (brian.groenke@pik-potsdam.de)
+
+Base revision: 6c8910a61983532324c5b28dfa9af762bf1bb7a0
+
+## Originating prompt
+
+> Draft an implementation plan for a stability-dependent aerodynamic resistance scheme in the Terrarium.jl land model, following the scheme of the PALADYN land model as implemented in CLIMBER-X. Plan only: do not implement the scheme.
+
+The prompt supplied the following context (paraphrased):
+
+- Terrarium uses `ConstantAerodynamics` with a constant heat exchange coefficient, so the aerodynamic resistance depends on neither stability nor roughness.
+- In the user's coupled SpeedyWeather–Terrarium model, the bulk-Richardson boundary-layer diffusion of SpeedyWeather warms the lowest atmospheric level under stable conditions, and with a constant $C_h$ the land receives a large downward sensible heat flux.
+  In a one-year T31 run, land-mean sensible heat drops by 4.9 W m⁻² annually and by 6.6–6.8 W m⁻² in northern winter.
+  These numbers are quoted from the prompt; the run output they come from, and the coupling it used, are not referenced here and should be added by the reviewer.
+- The scheme matters for the user's downscaling study because it makes land fluxes respond nonlinearly to fine-scale wind and stratification and adds roughness heterogeneity.
+- Phase 1 should reproduce PALADYN as configured in CLIMBER-X (no stable-side correction); Phase 2, conditional on a test, adds a stable-side correction.
+
+Prompts given while drafting:
+
+> Rewrite the plan based on the published Speedy-Terrarium coupling, not OnlineDownscaling. Also add the PrescribedAerodynamicResistance type as part of this work.
+
+Answers to the open questions of the earlier draft (numbered as in that draft):
+
+> 1. Use the current wind floor in Terrarium's atmosphere type
+> 2. Thread it
+> 3. Use the existing reference height in Terrarium
+> 4. Do not modify plant parameters. Ignore influence of vegetation for now.
+> 5. See 4
+> 6. Please clarify the question
+> 7. Please clarify
+> 8. Check the CLIMBER-X code, and if you can't find it, check SpeedyWeather.jl
+> 9. Defer the CLIMBER-X reproduction test for now
+> 10. The threshold is fine
+> 11. Keep Eq. 30 for now
+> 12. Create a new `AbstractSurfaceRoughness` type hierarchy with both a constant and prescribed option
+
+In that draft, these were: (1) the wind offset in $Ri$, (2) threading `constants`, (3) the reference heights, (4) vegetation height and roughness traits in `PlantTraits`, (5) blending vegetated and bare parts, (6) the snow depth in the burial blend, (7) the paper's square-root unstable form, (8) the clamp defaults, (9) reference values for the CLIMBER-X reproduction test, (10) the Phase 2 threshold, (11) the ground–canopy resistance, and (12) prescribed roughness lengths.
+Question 6 no longer applies (see the next prompt); question 7 is restated with more detail as open question 3 of the following draft.
+
+> Do not implement PALADYN surface roughness for now, just constant and prescribed. Also, try to keep added state variables to a minimum. Recompute quantities lazily wherever possible unless there is a good reason not to.
+
+Answers to the open questions of the following draft (numbered as in that draft):
+
+> 1. (a) add the adiabatic correction to the coupling. Look for existing methods in SpeedyWeather to compute it and, if necessary, add a new public method in the Speedy development branch that the coupler then calls.
+> 2. I honestly don't have a good intuition for this. I would suggest not adding any further clamps beyond the exissting wind floor until we see numerical evidence that suggests we need it.
+> 3. Implement both, default to the PALADYN one
+> 4. Just don't export `ConstantSurfaceRoughness` for now
+
+In that draft, these were: (1) the temperature in $Ri$ for the published coupling, (2) the defaults of the resistance floor and of the input field of `PrescribedAerodynamicResistance`, (3) offering the paper's square-root unstable form (Eq. 28) alongside the CLIMBER-X linear form, and (4) the name clash of `ConstantSurfaceRoughness` with SpeedyWeather.
+
+> Let's try to use more desciptive names based on what PALADYN and CLIMBER-X actually implement rather than just the model names. The references to the models should then be mentioned in the docstrings.
+
+> ok... let's implement both options 1 and 3.
+
+Options 1 and 3 were the stable-side corrections of the then conditional Phase 2: the inverse-linear factor $1/(1 + f_s Ri)$ of the CLIMBER-X code with nonzero $f_s$, and the quadratic cutoff of SpeedyWeather's `BulkRichardsonDrag` (Frierson et al., 2006).
+Answers to the follow-up questions: both move into Phase 1 ("Move into Phase 1"), and the unstable and stable sides become separate components of `BulkRichardsonAerodynamics` ("Separate fields").
+
+> I think ideally we should not handle momentum in Terrarium, unless there is a very good physical reason to. None of our processes couple with it.
+
+Answers to the open questions of the following draft (numbered as in that draft):
+
+> 1. Yes that is acceaptable. Defer the coupled runs for this configuration. We will need to find a reference for that parameter.
+> 2. Yes
+
+In that draft, these were: (1) whether a required `stable_factor` without default is acceptable for `InverseLinearStableFunction`, and which values of $f_s$ the coupled runs should use, and (2) whether the confirmed threshold (recovering at least half of the winter drop) should serve as the criterion for choosing a default stable correction.
+
+## Problem description
+
+`ConstantAerodynamics` (`src/processes/atmosphere/aerodynamics.jl:6-9`) has a single parameter `Cₕ = 1.2e-3`, returned by `drag_coefficient` regardless of location or state (`aerodynamics.jl:18`).
+`aerodynamic_resistance` returns `rₐ = 1/(Cₕ Vₐ)` (`src/processes/atmosphere/prescribed_atmosphere.jl:120-126`).
+The exchange is therefore as strong in a strong surface inversion as in neutral conditions, and identical over all surfaces.
+
+When the atmosphere above a cold land surface warms, the constant coefficient converts the larger air–skin temperature difference linearly into a larger downward sensible heat flux.
+A stability-dependent coefficient would reduce the exchange as the stratification becomes stable.
+
+Two complementary ways to obtain one are planned:
+
+- **`PrescribedAerodynamicResistance`**: the aerodynamic resistance is an input field, set by a coupler or read from data.
+  In the published SpeedyWeather–Terrarium coupling, SpeedyWeather already computes a stability- and roughness-dependent land drag coefficient before the land step (see Background), so the coupler can hand the corresponding resistance to Terrarium.
+  This reuses the atmosphere's surface-layer scheme without duplicating it in Terrarium, but the resistance is per grid cell, lagged by one atmospheric step with respect to the skin temperature, and not available in offline runs.
+- **`BulkRichardsonAerodynamics`**: Terrarium computes the exchange coefficient itself, following the stability dependence of PALADYN (Willeit and Ganopolski, 2016), the land component of CLIMBER-X, from a neutral exchange coefficient based on roughness lengths.
+  Two unstable stability functions are offered, the square-root form of the PALADYN paper (default) and the linear form of the CLIMBER-X code, and three stable ones: none (default, as in PALADYN and CLIMBER-X), an inverse-linear reduction, and SpeedyWeather's quadratic cutoff.
+  The roughness lengths come from a new `AbstractSurfaceRoughness` hierarchy with constant and prescribed options; PALADYN's own roughness (from vegetation height, with snow blending) is not implemented for now.
+  This works offline and at any land resolution, and responds to the skin temperature of each snow tile within the solve.
+  Terrarium already follows PALADYN for evapotranspiration (`PALADYNCanopyEvapotranspiration`, `src/processes/surface/evapotranspiration/canopy_evapotranspiration.jl:24-30`), canopy interception, and vegetation dynamics, so the scheme fits the existing process family.
+
+Note that the PALADYN paper has no stable-side factor (Eq. 28 is for unstable conditions only), and in CLIMBER-X as configured the stable-side factor is switched off (`f_Ri_stab = 0.`, `climber-x/nml/lnd_par.nml:49`).
+`BulkRichardsonAerodynamics` with its defaults therefore changes the stable regime only through the neutral coefficient, not through stability, and cannot by itself be expected to remove the downward sensible heat bias.
+This is why the plan also includes two stable-side corrections.
+The plan makes no prediction of the sign or magnitude of the change in sensible heat flux caused by any of the configurations; the coupled comparison runs measure it (see "Coupled comparison runs").
+`PrescribedAerodynamicResistance` fed with SpeedyWeather's drag includes SpeedyWeather's stable-side reduction and can be compared against in the same runs.
+
+## Background
+
+### The PALADYN scheme as implemented in CLIMBER-X
+
+Source: `climber-x` at commit `8914c70` (local checkout `/p/projects/ou/labs/ai/brian/repos/climber-x`), `src/lnd/surface_par_lnd.f90`, subroutine `resist_aer` (lines 738–855).
+Parameters: `nml/lnd_par.nml` lines 28–49 and 264–265, read in `src/lnd/lnd_params.f90:700-712` and `:848`.
+
+For each surface type $n$ with a nonzero area fraction:
+
+1. Momentum roughness of the snow-free surface: for PFTs, $z_{0m} = s_{\text{PFT}}\, h_v$ with `hveg_z0_scale` $s = (0.06, 0.06, 0.12, 0.12, 0.12)$ (lines 772–774; `lnd_par.nml:265`) and a vegetation height from the balanced LAI (`src/lnd/dyn_veg.f90:215-216`).
+   For bare soil, lake, and ice, $z_{0m}$ is set at initialization: `z0m_bare = 0.01` m, `z0m_lake = 0.001` m, `z0m_ice = 0.002` m (`src/lnd/lnd_model.f90:1528-1531`; `lnd_par.nml:38-41`).
+2. Snow blending (lines 775–777): $f_{\text{snow}} = h_{\text{snow}}/(h_{\text{snow}} + 10\, z_{0m})$ and $z_m = f_{\text{snow}}\, z_{0,\text{snow}} + (1 - f_{\text{snow}})\, z_{0m}$ with `z0m_snow = 0.0024` m (`lnd_params.f90:177`).
+3. Heat roughness $z_h$ by option `i_z0h` (lines 782–810; default `i_z0h = 4`, `lnd_par.nml:42-46`):
+   1. constant ratio $z_h = r\, z_m$ with `zm_to_zh_const = 0.1353353` $\approx e^{-2}$;
+   2. $z_h = z_m \exp(-(1.29\, Re^{1/4} - 2))$, attributed in the code comment to Brutsaert (1982) and Kanda (2007) (not verified);
+   3. $z_h = z_m \exp(-0.1\, \kappa \sqrt{Re})$, attributed in the code comment to Zilitinkevich (1995) (not verified);
+   4. option 3 for PFTs and $z_h = z_m e^{-2}$ otherwise (bare soil, lake, ice), the latter attributed in the code comment to Yang et al. (2008) (not verified).
+4. Neutral exchange coefficient (lines 779, 812–815): $C_{hn} = \kappa^2 / (\ln(z_{\text{sfl}}/z_m) \ln(z_{\text{sfl}}/z_h))$ with $\kappa = 0.4$ (`src/main/constants.f90:62`) and `z_sfl = 50.` m (`lnd_par.nml:32`, imported from `lnd_params`, `surface_par_lnd.f90:33`).
+   No displacement height is used.
+5. Bulk Richardson number (line 818): $Ri = g \cdot 100 \cdot (1 - T_{\text{skin}}/T_{\text{atm}}) / V_a^2$ with $g = 9.81$ m s⁻² (`constants.f90:64`).
+   The height 100 m is hard-coded and differs from `z_sfl = 50` m used in $C_{hn}$.
+6. Stability factor (lines 820–831), labeled "following BATS" in the code: $C_h = C_{hn} (1 - f_u Ri)$ for $Ri < 0$ and $C_h = C_{hn}/(1 + f_s Ri)$ for $Ri \ge 0$, with `f_Ri_unstab = 2.` and `f_Ri_stab = 0.` (`lnd_par.nml:48-49`); `l_neutral = F` (`lnd_par.nml:31`).
+7. Aerodynamic resistance (line 833): $r_a = 1/(C_h V_a)$.
+8. Ground-below-canopy resistance (lines 836–851): with the default `i_racan = 3` (`lnd_par.nml:33`) it equals the bare-soil $r_a$; options 1 and 2 use `p_cdense = 0.002`.
+
+Items 1–3 (PALADYN's roughness) are not implemented in this plan; items 4–7 are.
+
+Limits: `resist_aer` applies no clamp to $Ri$, $C_h$, or $r_a$ (lines 738–855).
+The wind it receives is bounded from below in the atmosphere model: the land surface wind is $\sqrt{u_s^2 + v_s^2 + w_{\text{syn}}^2} + c\, z_s$ with the synoptic component $w_{\text{syn}}$ floored at `synsurmin = 1` m/s and `c_wind_ele = 0` (`src/atm/synop.f90:232-236`; `nml/atm_par.nml:154-155`), so $V_a \ge 1$ m/s over land.
+The separate `windmin = 5` m/s applies over the ocean only (`synop.f90:237-239`; `atm_par.nml:153`).
+The land model receives this wind unchanged (`src/main/coupler.f90:691`, `:1359`; `lnd_model.f90:475-476`).
+
+In CLIMBER-X, `T_atm` and the wind are the 2 m air temperature and the surface wind of the statistical-dynamical atmosphere (`coupler.f90:1357-1359`).
+`resist_aer` is called before the energy balance of the time step (`lnd_model.f90:475` versus `ebal_veg` at `:534`), so $Ri$ uses the skin temperature of the previous time step (lagged).
+
+### The PALADYN paper
+
+Willeit and Ganopolski (2016), Sect. 3.3, Eqs. (21)–(30) (text extracted from the GMD PDF; `willeitPALADYNV10Comprehensive2016` is already in `docs/src/references.bib:476`).
+Differences from the CLIMBER-X code that concern the parts implemented here:
+
+| Item | Paper | CLIMBER-X code |
+| --- | --- | --- |
+| Heat roughness | $\ln(z_m/z_h) = 2$ (Eq. 26), citing Garratt (1994) and Milly and Shmakin (2002) | default option 4 (see above) |
+| Richardson number | $Ri = g z_{\text{ref}} (1 - T_*/T_a)/(V_a^2 + 1)$ (Eq. 27), citing Dickinson et al. (1986) | hard-coded 100 m, no $+1$ |
+| Stability factor | unstable only: $C_D = C_{DN}(1 + 24.5 \sqrt{-C_{DN} Ri})$ (Eq. 28), "following BATS (Dickinson et al., 1986)" | linear $1 - f_u Ri$; stable branch present but off |
+| Bare soil and ice $z_0$ | 0.005 m and 0.01 m (Table 2) | 0.01 m and 0.002 m |
+
+The paper notes that the stability dependence is based on daily mean temperatures because PALADYN uses a daily time step.
+The attribution of the linear form to BATS appears only in a code comment and needs verification; the paper attributes the square-root form of Eq. (28) to BATS.
+Eq. (28) is written for the drag coefficient $C_D$; the plan applies it to the heat exchange coefficient, as CLIMBER-X applies its stability factor to $C_h$; whether the paper uses the same coefficient for heat needs verification.
+This plan follows the CLIMBER-X code, except that the default unstable stability function is the paper's Eq. (28) (see Originating prompt, answer 3 of the second list).
+
+### Terrarium at the base revision
+
+Aerodynamics:
+
+- `AbstractAerodynamics{NF}` is a type parameter of `AbstractAtmosphere` (`src/processes/atmosphere/abstract_types.jl:41`, `:58`), held by `PrescribedAtmosphere.aerodynamics` (`prescribed_atmosphere.jl:74-75`, default `ConstantAerodynamics(NF)` at `:89`), whose variables are included in those of the atmosphere (`:106`).
+- Atmospheric inputs are declared in `variables(atmos::PrescribedAtmosphere)` (`prescribed_atmosphere.jl:99-110`), e.g. `input(:air_temperature, Atmosphere(XY()), ...)` at `:100`.
+- `PrescribedAtmosphere.altitude` ("Surface-relative altitude in meters at which the atmospheric forcings are assumed to be applied", default 10 m, `prescribed_atmosphere.jl:56-57`, `:83`) is not used anywhere else in `src/` or `ext/`.
+- `windspeed` floors the wind at `min_windspeed`, default 0.01 m/s (`prescribed_atmosphere.jl:84`, `:178`, `:192`).
+- `drag_coefficient(i, j, grid, fields, aero)` and `aerodynamic_resistance(i, j, grid, fields, atmos)` take neither the physical constants nor the surface tile.
+  `drag_coefficient` is called only by `aerodynamic_resistance` (`prescribed_atmosphere.jl:121`).
+- Include order in `src/processes/processes.jl`: `surface/abstract_types.jl` (line 18) before `atmosphere/aerodynamics.jl` (line 35) before `atmosphere/prescribed_atmosphere.jl` (line 39).
+
+Callers of `aerodynamic_resistance(i, j, grid, fields, atmos)`:
+
+- sensible heat flux, `src/processes/surface/turbulent_fluxes.jl:156`, evaluated inside the skin temperature solve;
+- latent heat flux without a surface hydrology, `turbulent_fluxes.jl:194`;
+- bare-ground evaporation conductance, `src/processes/surface/evapotranspiration/bare_ground_evaporation.jl:145`;
+- canopy evapotranspiration conductances, `canopy_evapotranspiration.jl:226`;
+- sublimation conductance $1/r_a$ of the snow-covered tile, `src/processes/surface/evapotranspiration/evapotranspiration_base.jl:123-127`;
+- the test `test/surface/surface_tiles.jl:226`.
+
+The canopy scheme also has its own ground–canopy resistance, a separate method `aerodynamic_resistance(i, j, grid, fields, atmos, evapotranspiration, vegetation)` with $r_{a,\text{can}} = (1 - e^{-\mathrm{LAI} - \mathrm{SAI}})/(C_{\text{can}} V_a)$ and `C_can = 0.006` (`canopy_evapotranspiration.jl:331-345`, `:34`, called at `:227`), i.e. the paper's Eq. (30) rather than the CLIMBER-X default `i_racan = 3`.
+It does not call `drag_coefficient`, and it is kept unchanged (see Originating prompt, answer 11 of the first list).
+
+Evaluation order and the skin temperature solve:
+
+- `LandModel.compute_auxiliary!` runs the atmosphere, soil, snow, vegetation, surface hydrology, and then the surface energy balance auxiliaries (`src/models/coupled/land_model.jl:140-148`); the skin temperature solve follows in `compute_boundary_conditions!` (`land_model.jl:151-154`).
+- The evapotranspiration conductances, which contain $r_a$, are computed in the surface hydrology step, before the solve, and are held fixed during it (`evapotranspiration_base.jl:1-16`, `:25`, `:34-40`; `canopy_evapotranspiration.jl:88-93`, `:204-236`; `bare_ground_evaporation.jl:61`).
+  With snow, the snow-free tile conductances are computed from a tile launch (`canopy_evapotranspiration.jl:159-171`) and the snow-covered tile stores `sublimation_conductance` (`evapotranspiration_base.jl:135-137`, `:223`).
+- The skin temperature is the root of `Tₛ_prev − Tₛ_implicit` (`src/processes/surface/skin_temperature.jl:249-266`), solved per tile by `solve!` with the default `RootSolver(NF; max_iterations = 10)` (`skin_temperature.jl:86-89`, `:301-318`, `:336-359`).
+- The candidate skin temperature is written into the target field (`out.skin_temperature`) before each residual evaluation (`src/solvers/root_solvers.jl:87-91`, `:114-118`), and the flux kernel functions read it back through `fields.skin_temperature` (e.g. `turbulent_fluxes.jl:157`), because tile `fields` and `out` hold the same `Field` objects (`src/processes/surface/surface_energy_balance.jl:163-168`).
+- Without an analytical derivative, the Newton derivative is a forward finite difference of the residual (`root_solvers.jl:102-128`).
+  Any dependence of the fluxes on `fields.skin_temperature`, including a stability-dependent $C_h$, is therefore included in the Newton derivative without further code.
+
+Snow surface tiles:
+
+- With a snow component, `variables(seb, snow)` replicates all auxiliary variables of the surface energy balance in the namespaces `snow_free` and `snow`, while input variables stay at the root and are shared (`surface_energy_balance.jl:120-133`).
+- `get_fields(state, tile, ...)` shadows root fields with the auxiliary fields of the tile namespace, so unchanged kernel functions read tile values, including `skin_temperature`, by name (`surface_energy_balance.jl:163-168`).
+
+Constants and conventions:
+
+- $g = 9.80665$ m s⁻², $\kappa = 0.4$ (`src/processes/constants.jl:116-125`), and $c_p = 1004.5$ J kg⁻¹ K⁻¹ for dry air (`constants.jl:20`) are in the physical constants.
+- Temperatures are in °C in fields; `celsius_to_kelvin` converts.
+- `@parameterized` parameters with bounds `Positive`, `Nonnegative`, `UnitInterval` (`src/Terrarium.jl:56`, `:75`).
+
+### The published SpeedyWeather–Terrarium coupling
+
+Source: SpeedyWeather.jl at `0728c1d07` (`upstream/main`); paths below are relative to the `SpeedyWeather/` package directory.
+The latest release, v0.25.0, has the same coupling behavior in the places cited here; the stability cutoff parameter of `BulkRichardsonDrag` is named `critical_Richardson` there and `Richardson_cutoff` on `main`.
+SpeedyWeather declares `Terrarium = "0.2"` as a weak dependency (`Project.toml:44`, `:61`, `:102`).
+
+Coupling extension `SpeedyWeatherTerrariumExt` (`ext/SpeedyWeatherTerrariumExt/coupling.jl`):
+
+- SpeedyWeather and Terrarium share one ring grid; data are moved between the full grid and Terrarium's land points with `RingGrids.copy_unmasked!` and `mask_indices`.
+- Forcing, every atmospheric step (`coupling.jl:493-519`):
+  - `air_temperature` is the temperature of the lowest full model level, converted to °C, *not* lowered to the surface (`:497`, `:508`, `:512`);
+  - `windspeed` is SpeedyWeather's `surface_wind_speed` (`:500`, `:517`), the slowed-down lowest-level wind plus sub-grid gusts (`src/parameterizations/surface_fluxes/surface_condition.jl:88-91`);
+  - surface pressure, lowest-level humidity, precipitation, and downward radiation (`:498-504`, `:513-519`).
+- Terrarium is advanced over the atmospheric step in equal sub-steps no longer than `TerrariumLand.Δt` (`:299-303`, `:294-295`); the default `Δt = nothing` takes a single Terrarium step of the atmospheric step length (`:277-278`, `:326`).
+- Back to SpeedyWeather (`:535-555`): the grid-cell skin temperature into the uppermost `soil_temperature` layer (`:535-537`), soil moisture, the snow water equivalent into `snow_depth` (`:549-551`), the albedo, and the sensible heat and humidity fluxes when SpeedyWeather declares them as prognostic land variables (`:542-548`).
+- The fluxes are declared by `PrescribedLandHeatFlux` and `PrescribedLandHumidityFlux` (`src/parameterizations/surface_fluxes/heat.jl:251-270`), which SpeedyWeather's own Terrarium tests configure (`test/parameterizations/terrarium_coupling.jl:36-37`).
+  Without them, SpeedyWeather computes the land sensible heat flux itself with `SurfaceLandHeatFlux` from its own drag, its `surface_air_temperature`, and the mirrored skin temperature (`heat.jl:152-191`), and Terrarium's fluxes do not reach the atmosphere.
+
+SpeedyWeather surface layer:
+
+- Each atmospheric step runs `parameterization_tendencies!` before `land_timestep!` (`src/time_stepping/time_integration.jl:120`, `:123`), so SpeedyWeather's land drag of the current step exists when Terrarium runs.
+  It is computed from the skin temperature that Terrarium returned at the end of the previous step.
+- The default boundary layer uses `BulkRichardsonDrag` and `LearnedSurfaceRoughness` (`src/parameterizations/surface_fluxes/boundary_layer.jl:26-33`).
+- `BulkRichardsonDrag` (Frierson, 2006) stores land and ocean coefficients separately; the land heat coefficient is `vars.parameterizations.land.boundary_layer_drag_heat` (`drag.jl:8-10`, `:130-134`).
+  It computes neutral coefficients $\kappa^2/(\ln(z/z_{0M}) \ln(z/z_{0X}))$ at the height $z$ of the lowest layer, from geopotential minus orography per cell (`drag.jl:91`, `:106-108`, `:161-167`), the bulk Richardson number from virtual dry static energy between the lowest layer and the surface (`drag.jl:176-206`), and the stability factor $(1 - \mathrm{clamp}(Ri, 0, Ri_{\text{cutoff}})/Ri_{\text{cutoff}})^2$ with $Ri_{\text{cutoff}} = 10$, no unstable enhancement, and a floor `drag_min = 1e-5` (`drag.jl:54-63`, `:119-134`).
+  It applies no other clamp to $Ri$ and no wind floor in the bulk Richardson number of the drag (`drag.jl:185`, `:204-205`).
+- `LearnedLandRoughness` reads vegetation cover and LAI only if such fields exist (`src/parameterizations/surface_fluxes/surface_roughness.jl:265-269`).
+  The coupling extension declares none, so they default to zero; its snow-depth predictor receives the snow water equivalent (see above).
+- SpeedyWeather also exports its own `ConstantSurfaceRoughness` (`surface_roughness.jl:23-27`) and has an unexported `AbstractSurfaceRoughness` (`:1`).
+- `SurfaceCondition` lowers the lowest-level temperature to the surface along a dry adiabat, $T \sigma^{-\kappa}$ with $\sigma$ of the lowest model level, and stores it as `vars.parameterizations.surface_air_temperature` (K) for SpeedyWeather's own surface fluxes (`surface_condition.jl:56-70`).
+  It runs as part of the boundary layer in `parameterization_tendencies!`, i.e. before `land_timestep!`.
+  The stored value lowers the dry temperature $T$; the virtual temperature is lowered separately for the air density (`:66-71`).
+- `BulkRichardsonDiffusion` uses the long-tail Louis et al. (1982) functions for the local gradient Richardson number between layers in the interior diffusivity, $f_h = 1/(1 + 15 Ri \sqrt{1 + 5 Ri})$ (`vertical_diffusion.jl:228-231`, `:427-436`), not for the surface drag; for the surface layer it uses the Frierson (2006) stable correction $(1 - r)/(1 - r + r \ln(z/z_0))$, $r = Ri/Ri_{\text{cutoff}}$ (`vertical_diffusion.jl:282-298`, `:418-421`).
+  It floors the wind in the bulk Richardson number at 1 m/s, citing Holtslag and Boville (1993) (`vertical_diffusion.jl:415-416`).
+
+Consequences for this plan:
+
+- The temperature difference that Terrarium sees in the published coupling, $T_a - T_s$, is between the in-situ temperature of the lowest level and the skin.
+  A bulk Richardson number needs the potential temperature difference; for a forcing level at height $z$ the two differ by about $g z / c_p$ (about 9.8 K per km, dry adiabatic; from the constants above).
+  SpeedyWeather's own surface fluxes use the temperature lowered to the surface, which SpeedyWeather already computes and stores as `surface_air_temperature` before the land step.
+  The coupling extension can therefore pass that value instead, without a new SpeedyWeather method (section 6).
+- The gusts in `surface_wind_speed` keep the wind seen by Terrarium above the gust speed (default `BeljaarsWindGust`; `ConstantWindGust` defaults to 0.5 m/s, `surface_condition.jl:25`, `:248-249`), which bounds $Ri$ at low mean wind in the coupled setup; offline forcing has no floor beyond `min_windspeed`.
+
+## Summary of changes
+
+### Design overview
+
+All new quantities are computed lazily inside the existing kernel-function call chain of `aerodynamic_resistance`; the only new state variables are input fields of the prescribed options:
+
+- **`PrescribedAerodynamicResistance <: AbstractAerodynamics`** (atmosphere): $r_a$ is read from an input field.
+- **`BulkRichardsonAerodynamics <: AbstractAerodynamics`** (atmosphere): evaluates, inline in `drag_coefficient`, the neutral exchange coefficient $C_{hn}$ from the roughness lengths of its `surface_roughness` component, the bulk Richardson number from `fields.skin_temperature`, and $C_h = C_{hn}\, F(Ri)$ with $F$ from its `unstable` and `stable` components.
+- **`AbstractSurfaceRoughness`** (surface), with:
+  - `ConstantSurfaceRoughness`: constant momentum and heat roughness lengths;
+  - `PrescribedSurfaceRoughness`: momentum and heat roughness lengths as input fields.
+
+Why lazily, and why the roughness is a component of the aerodynamics type:
+
+- Every quantity is a closed-form function of parameters, inputs, and the skin temperature: $C_{hn}$ costs two logarithms, $Ri$ a few arithmetic operations.
+  Storing them would add per-tile auxiliary variables, launches, and aggregation in the surface energy balance for no reuse that recomputation cannot provide.
+- `aerodynamic_resistance` is called with the atmosphere only; with the roughness held by `BulkRichardsonAerodynamics`, `drag_coefficient` reaches it without new arguments at the call sites, and the roughness inputs are declared through `variables(atmos.aerodynamics)` (`prescribed_atmosphere.jl:106`).
+- Stability depends on the skin temperature of the tile, which kernel functions already read by name from tile-shadowed `fields`, so an inline evaluation is automatically per tile and, inside the solve, at the candidate skin temperature.
+- Existing call sites of `aerodynamic_resistance` keep working without knowing the tile or the aerodynamics type.
+
+There are no changes to `SurfaceEnergyBalance`, `LandModel`, or `SurfaceEnergyModel` beyond the `constants` argument at the call sites.
+
+### 1. Dispatch on the aerodynamics type and the `constants` argument
+
+`aerodynamic_resistance(i, j, grid, fields, atmos::PrescribedAtmosphere)` currently computes $1/(C_h V_a)$ itself (`prescribed_atmosphere.jl:120-126`).
+To let an aerodynamics type supply $r_a$ directly, it delegates to a new kernel function on the aerodynamics type:
+
+- `aerodynamic_resistance(i, j, grid, fields, atmos::PrescribedAtmosphere, constants)` calls `compute_aerodynamic_resistance(i, j, grid, fields, atmos.aerodynamics, constants, atmos)`;
+- the generic method `compute_aerodynamic_resistance(i, j, grid, fields, aero::AbstractAerodynamics, constants, atmos)` returns $1/(C_h V_a)$ with $C_h$ from `drag_coefficient(i, j, grid, fields, aero, constants, atmos)`, which keeps the current behavior for `ConstantAerodynamics` and is used by `BulkRichardsonAerodynamics`;
+- `PrescribedAerodynamicResistance` overrides `compute_aerodynamic_resistance` (section 2).
+
+A distinct name is used for the inner function because a seven-argument `aerodynamic_resistance` already exists for the ground–canopy resistance (`canopy_evapotranspiration.jl:331`).
+
+Signature change: `drag_coefficient` and `aerodynamic_resistance` gain trailing `constants::PhysicalConstants` (for $g$, $\kappa$, and the Kelvin conversion) so that the constants are not duplicated in the scheme (see Originating prompt, answer 2 of the first list).
+`ConstantAerodynamics` and `PrescribedAerodynamicResistance` ignore it.
+`constants` is in scope at four of the five call sites listed in the background: `turbulent_fluxes.jl:156` and `:194`, `bare_ground_evaporation.jl:145`, and `canopy_evapotranspiration.jl:226`.
+The fifth, `compute_sublimation_conductance` (`evapotranspiration_base.jl:123`), does not take `constants`, and neither do two of its callers, `compute_sublimation_conductance!` (`:135-136`) and `sublimation_conductance(..., ::Nothing, atmos)` (`:148`).
+The argument is added to these three functions and to the sibling method `sublimation_conductance(..., ::AbstractSurfaceHydrology, atmos)` (`:147`) for a uniform signature.
+Their callers, `compute_sublimation_kernel!` (`:218-224`) and the snow-covered `compute_latent_heat_flux` (`turbulent_fluxes.jl:222-238`), have `constants` in scope.
+Other places that use the 5-argument signature and change with it:
+
+- the direct call in `test/surface/surface_tiles.jl:226`;
+- the signature lines in the docstrings of `drag_coefficient` (`aerodynamics.jl:14`) and `aerodynamic_resistance` (`prescribed_atmosphere.jl:116`).
+
+The ground–canopy overload keeps its signature; `docs/src/extending/core_interfaces.md:16` refers to this overload and is unchanged.
+
+A new accessor `reference_height(atmos::PrescribedAtmosphere)` returns `atmos.altitude`.
+
+### 2. `PrescribedAerodynamicResistance`
+
+New type in `src/processes/atmosphere/aerodynamics.jl`, without parameters.
+
+Variables: `input(:aerodynamic_resistance, Atmosphere(XY()), default = NF(1 / (1.2e-3 * 0.1)), units = u"s/m", desc = "Aerodynamic resistance to heat and vapor transfer")`, declared like the other atmospheric inputs (`prescribed_atmosphere.jl:99-110`).
+The default, about 8333 s/m, is the resistance of `ConstantAerodynamics` with its default $C_h = 1.2 \times 10^{-3}$ at the default `windspeed` input of 0.1 m/s (`prescribed_atmosphere.jl:170`), so that both types give the same fluxes with default inputs.
+It is a consistency choice, not a physically motivated value.
+
+Kernel functions:
+
+- `compute_aerodynamic_resistance(i, j, grid, fields, aero::PrescribedAerodynamicResistance, constants, atmos)` returns $r_a$ read from `fields.aerodynamic_resistance` (3D indexing, per `AGENTS.md`).
+  There is no floor (see Originating prompt, answer 2 of the second list): a zero input gives infinite fluxes, so a coupler must fill every land point.
+  Local variables are named `rₐ`, not `aerodynamic_resistance`, to avoid shadowing the function.
+- `drag_coefficient(i, j, grid, fields, aero::PrescribedAerodynamicResistance, constants, atmos)` returns the implied $C_h = 1/(r_a V_a)$, so that `drag_coefficient` is defined for all aerodynamics types.
+
+Behavior:
+
+- $r_a$ is the same for both snow tiles and does not depend on the skin temperature within the solve; any stability dependence is that of whoever sets the input.
+- All users of `aerodynamic_resistance` (sensible heat, the evapotranspiration and sublimation conductances, and the latent heat flux without surface hydrology) use the prescribed value; the ground–canopy resistance does not (it does not call `aerodynamic_resistance` on the atmosphere).
+- The input field is differentiable like other inputs; no new AD considerations.
+
+Use in the published coupling: the extension sets the input from SpeedyWeather's land drag (section 6).
+
+### 3. Surface roughness: `AbstractSurfaceRoughness`
+
+`AbstractSurfaceRoughness{NF}` in `src/processes/surface/abstract_types.jl`; `ConstantSurfaceRoughness` and `PrescribedSurfaceRoughness` in a new `src/processes/surface/surface_roughness.jl`, included in `src/processes/processes.jl` before `atmosphere/aerodynamics.jl` so that `BulkRichardsonAerodynamics` can default to `ConstantSurfaceRoughness` (see Originating prompt, answers 4 and 12 of the first list, and the prompt after it).
+
+- `ConstantSurfaceRoughness`: parameters `momentum_roughness_length` $z_{0m}$ (m, default 0.01, CLIMBER-X `z0m_bare`, `lnd_par.nml:38`) and `heat_roughness_length` $z_{0h}$ (m, default $0.01\, e^{-2} \approx 1.353 \times 10^{-3}$, from CLIMBER-X's ratio for non-vegetated surfaces, `surface_par_lnd.f90:806-808`), both `Positive`; no variables.
+- `PrescribedSurfaceRoughness`: no parameters; `variables` declares `input(:momentum_roughness_length, ...)` and `input(:heat_roughness_length, ...)` (m), with the `ConstantSurfaceRoughness` defaults, e.g. for a fine-scale roughness map or SpeedyWeather's land roughness.
+
+Kernel functions:
+
+- `momentum_roughness_length(i, j, grid, fields, roughness)` and `heat_roughness_length(i, j, grid, fields, roughness)` return the parameter or the input value.
+- `compute_neutral_exchange_coefficient(i, j, grid, fields, roughness, constants, z_ref)` returns $C_{hn} = \kappa^2 / (\ln(z_M/z_{0m}) \ln(z_H/z_{0h}))$ with $z_X = \max(z_{\text{ref}}, 10\, z_{0X})$, the cap of SpeedyWeather's `neutral_transfer_coefficient` (`drag.jl:161-167`), so the logarithms stay positive.
+
+The roughness is the same for both snow tiles and does not depend on snow or vegetation (see Known limitations).
+
+### 4. `BulkRichardsonAerodynamics`
+
+New type in `src/processes/atmosphere/aerodynamics.jl`, named for its method, a bulk-Richardson-number stability correction of a log-law neutral exchange coefficient, by analogy with SpeedyWeather's `BulkRichardsonDrag`; its docstring cites PALADYN (Willeit and Ganopolski, 2016) and CLIMBER-X (Willeit et al., 2022) as the models whose scheme it follows (see Documentation changes):
+
+| Field | Default |
+| --- | --- |
+| `surface_roughness::AbstractSurfaceRoughness` | `ConstantSurfaceRoughness(NF)` |
+| `unstable::AbstractUnstableFunction` | `SquareRootUnstableFunction(NF)` |
+| `stable::AbstractStableFunction` | `NoStableCorrection(NF)` |
+
+`variables(aero::BulkRichardsonAerodynamics)` returns `variables(aero.surface_roughness)`.
+
+Stability functions: the unstable and stable sides are separate components, so that any unstable form can be paired with any stable form (see Originating prompt, answer 3 of the second list, and the last prompt).
+New abstract types `AbstractUnstableFunction{NF}` and `AbstractStableFunction{NF}` in `src/processes/atmosphere/abstract_types.jl`; concrete types in `aerodynamics.jl`.
+The names describe the functional form; the docstrings name the models that use them:
+
+| Type | Parameter | Symbol | Default | Source | Bounds |
+| --- | --- | --- | --- | --- | --- |
+| `SquareRootUnstableFunction` (default) | `unstable_coefficient` | $b$ | 24.5 | PALADYN paper Eq. (28) | `Nonnegative` |
+| `LinearUnstableFunction` | `unstable_factor` | $f_u$ | 2 | CLIMBER-X `lnd_par.nml:48` | `Nonnegative` |
+| `NoStableCorrection` (default) | | | | PALADYN paper; CLIMBER-X with `f_Ri_stab = 0` | |
+| `InverseLinearStableFunction` | `stable_factor` | $f_s$ | none (required keyword) | form of CLIMBER-X `surface_par_lnd.f90:827-828` | `Positive` |
+| `QuadraticCutoffStableFunction` | `critical_richardson_number` | $Ri_c$ | 10 | SpeedyWeather `BulkRichardsonDrag` (`drag.jl:58-59`) | `Positive` |
+
+```math
+F_u^{\text{sqrt}}(x, C_{hn}) = 1 + b \sqrt{-C_{hn}\, x}, \qquad
+F_u^{\text{lin}}(x) = 1 - f_u\, x, \qquad (x = \min(Ri, 0))
+```
+```math
+F_s^{\text{none}} = 1, \qquad
+F_s^{\text{inv}}(y) = \frac{1}{1 + f_s\, y}, \qquad
+F_s^{\text{quad}}(y) = \left(1 - \frac{\min(y, Ri_c)}{Ri_c}\right)^2, \qquad (y = \max(Ri, 0))
+```
+```math
+F(Ri, C_{hn}) = F_u(\min(Ri, 0), C_{hn})\; F_s(\max(Ri, 0)).
+```
+
+- `SquareRootUnstableFunction`: the square-root unstable enhancement of the PALADYN paper, Eq. (28), which the paper attributes to BATS (Dickinson et al., 1986).
+- `LinearUnstableFunction`: the linear unstable enhancement of the CLIMBER-X code (`surface_par_lnd.f90:824-826`, stable branch at `:827-828`), labeled "following BATS" in a code comment (not verified).
+- `NoStableCorrection`: $F_s = 1$, as in the PALADYN paper (no stable branch) and in CLIMBER-X as configured.
+- `InverseLinearStableFunction` (option 1 of the earlier draft): the stable branch of the CLIMBER-X code with a nonzero $f_s$.
+  No source read for this plan gives a value for $f_s$ (CLIMBER-X ships with 0), so the constructor has no default and the user must choose one; a literature reference for $f_s$ is future work.
+  For large $Ri$ the sensible heat flux saturates at $\rho c_p C_{hn} T_a V_a^3/(f_s g z_{\text{ref}})$ instead of decreasing, so the residual of the skin temperature solve stays monotone.
+- `QuadraticCutoffStableFunction` (option 3 of the earlier draft): the stable factor of SpeedyWeather's `BulkRichardsonDrag`, which follows Frierson et al. (2006), so that land heat exchange and SpeedyWeather's surface drag weaken with the same functional form.
+  $F_s = 0$ for $Ri \ge Ri_c$: then $C_h = 0$, $r_a$ is infinite, and the turbulent fluxes vanish.
+  SpeedyWeather adds a floor `drag_min = 1e-5` (`drag.jl:61-62`); per the decision to add clamps only on numerical evidence (see Originating prompt, answer 2 of the second list), no floor is added unless the tests show NaNs or solver failures (section 5 and Testing).
+  Beyond some inversion strength the downward flux decreases with increasing $T_a - T_s$, so the residual can have several roots (section 5).
+- $f_s$ and $Ri_c$ act on $Ri$, which is proportional to $z_{\text{ref}}$: a value chosen at one reference height is not transferable to another, and SpeedyWeather's $Ri_c = 10$ refers to its own $Ri$ at the height of the lowest model level with virtual temperatures.
+
+Example: for $Ri = -1$ and $C_{hn} = 3 \times 10^{-3}$, $F_u$ is about 2.3 (square root) and 3 (linear); for $Ri = -10$, about 5.2 and 21.
+
+Kernel functions (all branch-free, `@inline`, `NF`-generic):
+
+```math
+Ri = \frac{g\, z_{\text{ref}}\, (T_a - T_s)}{T_a^{K}\, V_a^2}, \qquad
+C_h = C_{hn}\, F(Ri, C_{hn}), \qquad
+r_a = \frac{1}{C_h V_a}.
+```
+
+- $z_{\text{ref}}$ is `reference_height(atmos)`, i.e. `PrescribedAtmosphere.altitude` (default 10 m), used in both $Ri$ and $C_{hn}$ (see Originating prompt, answer 3 of the first list).
+  CLIMBER-X uses 100 m in $Ri$ and 50 m in $C_{hn}$ instead; with the default 10 m, $Ri$ is a tenth of the CLIMBER-X value for the same temperature difference and wind.
+- $V_a$ is `windspeed(i, j, grid, fields, atmos)`, floored at `min_windspeed` (see Originating prompt, answer 1 of the first list); there is no separate wind offset.
+- $T_a - T_s$ is formed in °C and $T_a^K$ is the air temperature in Kelvin, which is algebraically the CLIMBER-X form $(1 - T_s/T_a)$.
+  $T_s$ is `fields.skin_temperature`; $T_a$ is the `air_temperature` input as provided, which in the published coupling becomes the surface-lowered temperature (section 6).
+- There are no clamps on $Ri$, $C_h$, or $r_a$ beyond the existing wind floor, as in CLIMBER-X (see Background; Originating prompt, answer 8 of the first list and answer 2 of the second list); clamps are added only if the tests or runs show they are needed.
+- `compute_bulk_richardson_number(i, j, grid, fields, aero, constants, atmos)`, `unstable_factor(unstable, x, C_hn)` and `stable_factor(stable, y)` for each stability function, and `drag_coefficient(i, j, grid, fields, aero::BulkRichardsonAerodynamics, constants, atmos)`, which calls `compute_neutral_exchange_coefficient` on `aero.surface_roughness` and the two factor functions on `aero.unstable` and `aero.stable`.
+- Evaluating each side at $\min(Ri, 0)$ or $\max(Ri, 0)$ keeps the product branch-free, gives $F_u = 1$ on the stable side and $F_s = 1$ on the unstable side, and avoids evaluating $1/(1 + f_s y)$ at negative $y$, where it could be infinite and give NaN adjoints under Enzyme or Reactant even if not selected.
+- `SquareRootUnstableFunction`: the derivative of $\sqrt{x}$ is infinite at $x = 0$, i.e. for all $Ri \ge 0$, which gives NaN adjoints ($\infty \cdot 0$) even though the value is 0.
+  The square root is therefore evaluated as `ifelse(x > 0, sqrt(ifelse(x > 0, x, one(x))), zero(x))`, the pattern SpeedyWeather uses for the same problem (`safe_wind_speed`, `src/parameterizations/surface_fluxes/surface_roughness.jl:527-537`).
+- Positivity and finiteness: $F_u \ge 1$ for both unstable forms; $0 < F_s \le 1$ for `InverseLinearStableFunction` and $0 \le F_s \le 1$ for `QuadraticCutoffStableFunction`.
+  $Ri$ is finite because `windspeed` is floored at `min_windspeed > 0`; $r_a$ is finite except with `QuadraticCutoffStableFunction` for $Ri \ge Ri_c$ (see above).
+  The bound is loose at Terrarium's default floor: for $|T_a - T_s| = 60$ K, $T_a = 273.15$ K, $z_{\text{ref}} = 10$ m, and the default roughness ($C_{hn} \approx 2.6 \times 10^{-3}$), $|Ri|$ is about 2.2 × 10⁵ at $V_a = 0.01$ m/s and about 22 at 1 m/s.
+  On the unstable side this gives $F_u$ of about 580 and 6.8 with the square-root form, and about 4.3 × 10⁵ and 44 with the linear form ($f_u = 2$).
+  CLIMBER-X's land wind does not go below 1 m/s (see Background); in the published coupling, the gusts bound the wind from below; offline, `min_windspeed` can be raised if needed.
+
+No diagnostic variables are added: $Ri$ and $C_h$ can be recomputed from the state with the kernel functions above when needed.
+
+### 5. Coupling to the skin temperature
+
+**Decision for `BulkRichardsonAerodynamics`: implicit in the sensible heat flux, lagged in the vapor conductances.**
+
+- `drag_coefficient` for `BulkRichardsonAerodynamics` reads `fields.skin_temperature`.
+  Inside the solve this is the candidate skin temperature of the tile (`root_solvers.jl:87-91`), so $H(T_s)$ includes $C_h(Ri(T_s))$, and the finite-difference Newton derivative (`root_solvers.jl:120-125`) includes $\partial C_h/\partial T_s$ without an analytical derivative.
+- The evapotranspiration and sublimation conductances are evaluated before the solve, at the stored skin temperature of the tile from the previous step, and stay fixed during the solve, as all conductances already do (`evapotranspiration_base.jl:34-40`).
+
+Reasons:
+
+- No changes to the solver, the residual, or the callers beyond the `constants` argument.
+- The sensible heat flux, which carries the stable-regime problem, is consistent with the solved skin temperature within the step, which avoids the step-to-step flip-flop of explicitly lagged stability under strong forcing; CLIMBER-X lags both, but with a daily step and daily mean forcing.
+- Making the vapor conductances implicit too would require recomputing them inside the residual (stomatal and canopy terms included), which is a larger restructuring of the evapotranspiration interface.
+
+Costs and risks:
+
+- Within a step, $H$ uses $C_h(T_s^{n+1})$ while $LE$ uses $C_h(T_s^{n})$; the difference shrinks with the time step.
+  In the published coupling with the default `Δt = nothing`, the land step is the atmospheric step.
+- The residual is still monotone in $T_s$ with `NoStableCorrection` and with `InverseLinearStableFunction` (whose downward flux saturates but does not decrease, section 4): on the unstable side, $H \propto (T_s - T_a)\, F$ gains a term growing with $(T_s - T_a)^{3/2}$ (square root) or $(T_s - T_a)^2$ (linear).
+  Its slope changes at $Ri = 0$ (a kink for the linear forms; a continuous slope with an infinite second derivative for the square-root form), and the default solver has only 10 iterations (`skin_temperature.jl:88`) and returns the last iterate without failing.
+- With `QuadraticCutoffStableFunction`, the downward flux decreases with increasing $T_a - T_s$ beyond some inversion strength and vanishes for $Ri \ge Ri_c$, so the residual can have several roots, and the solver may converge to a different one from step to step.
+  The convergence tests below are run for all three stable options.
+  Without a clamp on $Ri$, the unstable term can be large at low wind (section 4), which steepens the residual.
+- Lazy evaluation recomputes $C_{hn}$ and $Ri$ in every residual evaluation of the solve (two logarithms and a few arithmetic operations each time).
+- The fully lagged alternative (compute $C_h$ once per step at the stored skin temperature) is kept in reserve if the tests below show convergence problems; it would need one stored per-tile coefficient, which is the only state variable this design could require.
+
+With `PrescribedAerodynamicResistance`, $r_a$ is constant in the solve and the residual is unchanged from `ConstantAerodynamics`.
+
+What to test (offline single column and the existing tile tests):
+
+- solve convergence: final residual and iteration count at the coupled time step across diurnal cycles with strong daytime heating and nighttime inversions, compared with `ConstantAerodynamics`, at the default `min_windspeed` and at low winds;
+- absence of 2Δt oscillations in $Ri$ sign, $T_s$, and $H$;
+- the magnitude of the $H$/$LE$ inconsistency: $C_h$ at the solved $T_s$ versus the $C_h$ used in the conductances;
+- energy closure of the tile aggregation unchanged (existing tests in `test/surface/surface_tiles.jl`).
+
+### 6. Changes to the coupling extension (SpeedyWeather.jl)
+
+These are changes to `SpeedyWeatherTerrariumExt` in SpeedyWeather.jl, not to this repository.
+They are described in a note in `docs/dev/upstream/` and made on a SpeedyWeather development branch, then proposed upstream separately.
+
+1. **Surface-lowered air temperature** (see Originating prompt, answer 1 of the second list): `timestep!` copies `vars.parameterizations.surface_air_temperature` (K, `surface_condition.jl:69-70`) into Terrarium's `air_temperature` input instead of the lowest-level `vars.grid.temperature` (`coupling.jl:496-497`, `:508`), followed by the existing conversion to °C (`:512`).
+   - No new SpeedyWeather method is needed: the value is already computed by `SurfaceCondition` before `land_timestep!` (Background) and read by SpeedyWeather's own land fluxes (`heat.jl:163`).
+   - Terrarium's $T_a - T_s$ then approximates the potential temperature difference referenced to the surface, as the bulk Richardson number requires, with dry temperatures.
+   - This changes Terrarium's sensible heat flux and $Ri$ for every aerodynamics type in coupled runs, including `ConstantAerodynamics`, so the coupled comparison runs must all use the changed extension.
+   - The extension reads the lowest-level temperature at the step selected by `which_prognostic_step(…, DummyParameterization())` (`coupling.jl:496`), while `SurfaceCondition` uses `get_prognostic_step(…, surface_condition)` (`surface_condition.jl:57`); that both select the same leapfrog step was not checked and is verified with the change.
+   - The `timestep!` method for `PrimitiveDryModel` sets `air_temperature` from the lowest level in the same way (`coupling.jl:582-599`) and gets the same change.
+2. **Aerodynamic resistance from SpeedyWeather's drag**: when the Terrarium model's atmosphere has `PrescribedAerodynamicResistance`, `timestep!` computes $r_a = 1/(C_{h,\text{land}} V_s)$ from `vars.parameterizations.land.boundary_layer_drag_heat` and `surface_wind_speed` and copies it into Terrarium's `aerodynamic_resistance` input with `copy_unmasked!`, next to the other forcings (`coupling.jl:508-519`).
+   `drag_min` (`drag.jl:61-62`) and the gusts keep $r_a$ finite.
+
+Change 1 does not depend on this plan's Terrarium changes; change 2 requires a Terrarium release containing `PrescribedAerodynamicResistance`, within SpeedyWeather's compat bound or with the bound raised.
+
+### 7. Changes per file and order of work
+
+Phase 1, in commit-sized steps:
+
+1. `src/processes/atmosphere/aerodynamics.jl`, `prescribed_atmosphere.jl`, the five callers, the sublimation conductance functions, and `test/surface/surface_tiles.jl:226` (section 1): add `compute_aerodynamic_resistance` and the trailing `constants` argument to `drag_coefficient` and `aerodynamic_resistance`, and update their docstring signatures; add `reference_height(atmos)`.
+   No behavior change; existing tests must pass with only the updated call in `surface_tiles.jl`.
+2. `src/processes/atmosphere/aerodynamics.jl`: `PrescribedAerodynamicResistance`, its kernel functions and `variables`, and tests (section 2); export from `src/processes/processes.jl`.
+3. `src/processes/surface/abstract_types.jl`, new `src/processes/surface/surface_roughness.jl`, and its `include` in `src/processes/processes.jl`: `AbstractSurfaceRoughness`, `ConstantSurfaceRoughness`, `PrescribedSurfaceRoughness`, and their kernel functions (section 3); export.
+4. `src/processes/atmosphere/abstract_types.jl` and `aerodynamics.jl`: `AbstractUnstableFunction`, `AbstractStableFunction`, `SquareRootUnstableFunction`, `LinearUnstableFunction`, `NoStableCorrection`, `BulkRichardsonAerodynamics`, their kernel functions, and `variables` (section 4); export.
+5. `src/processes/atmosphere/aerodynamics.jl`: `InverseLinearStableFunction` and `QuadraticCutoffStableFunction` with their kernel functions and tests; export.
+6. Docstrings of the evapotranspiration conductances that state they are independent of the skin temperature (`evapotranspiration_base.jl:1-16`, `:25`, `:34-40`, `:117-122`; `canopy_evapotranspiration.jl:89`, `:209-210`, `:231`; `bare_ground_evaporation.jl:61`, `:136`): reword to "held fixed during the skin temperature solve" since with `BulkRichardsonAerodynamics` they depend on the stored skin temperature.
+7. Tests and documentation (below).
+8. `docs/dev/upstream/`: a note describing the `SpeedyWeatherTerrariumExt` changes (section 6), to be made on a SpeedyWeather development branch and proposed to SpeedyWeather.jl.
+
+Backwards compatibility: `ConstantAerodynamics` remains the default, so all existing configurations produce identical results after step 1 (checked by the test suite).
+Making `BulkRichardsonAerodynamics` the default can be reconsidered after the coupled comparison runs.
+The `constants` argument is a breaking change for any external code calling `aerodynamic_resistance` or extending `drag_coefficient`; `SpeedyWeatherTerrariumExt` calls neither (search of `ext/SpeedyWeatherTerrariumExt/` at `0728c1d07`).
+
+### 8. New names and exports
+
+Exported from `src/processes/processes.jl` (proposed):
+
+- `PrescribedAerodynamicResistance` and `BulkRichardsonAerodynamics`, next to `ConstantAerodynamics` (`processes.jl:34`);
+- `SquareRootUnstableFunction`, `LinearUnstableFunction`, `NoStableCorrection`, `InverseLinearStableFunction`, and `QuadraticCutoffStableFunction`;
+- `PrescribedSurfaceRoughness`.
+
+Not exported:
+
+- the abstract types `AbstractSurfaceRoughness`, `AbstractUnstableFunction`, and `AbstractStableFunction`;
+- `ConstantSurfaceRoughness`, which has the same name as a type exported by SpeedyWeather (see Background), so that `using SpeedyWeather, Terrarium` gives no ambiguity (see Originating prompt, answer 4 of the second list); it is the default of `BulkRichardsonAerodynamics` and otherwise reached as `Terrarium.ConstantSurfaceRoughness`;
+- the kernel functions and accessors (`compute_aerodynamic_resistance`, `compute_neutral_exchange_coefficient`, `compute_bulk_richardson_number`, `unstable_factor`, `stable_factor`, `momentum_roughness_length`, `heat_roughness_length`, `reference_height`), consistent with `drag_coefficient` and `aerodynamic_resistance`, which are not exported.
+
+New state variables: the input `aerodynamic_resistance` (only with `PrescribedAerodynamicResistance`) and the inputs `momentum_roughness_length` and `heat_roughness_length` (only with `PrescribedSurfaceRoughness`); no auxiliary or prognostic variables.
+
+## Testing and verification
+
+Unit tests (new `test/atmosphere/aerodynamics.jl` and `test/surface/surface_roughness.jl`):
+
+- `PrescribedAerodynamicResistance`: `aerodynamic_resistance` returns the input field; the implied `drag_coefficient` times $V_a$ is $1/r_a$; sensible heat, evapotranspiration, and sublimation conductances use the prescribed value; with $r_a = 1/(C_h V_a)$ set from a `ConstantAerodynamics` configuration, fluxes match that configuration, and with default inputs they match without setting anything;
+- surface roughness: `ConstantSurfaceRoughness` and `PrescribedSurfaceRoughness` give equal $C_{hn}$ for equal values; $C_{hn} = \kappa^2/(\ln(z/z_{0m})\ln(z/z_{0h}))$; the cap at $10 z_0$ keeps $C_{hn}$ finite for $z_{\text{ref}} \le z_0$;
+- neutral limit: $T_s = T_a$ gives $C_h = C_{hn}$;
+- stability functions: $F = 1$ at $Ri = 0$ and for $Ri > 0$ (paper; CLIMBER-X with $f_s = 0$); $C_h$ nonincreasing in $Ri$ over a range including both signs, for both functions and for $f_s > 0$; the example values of section 4;
+- AD at neutral and stable conditions: Enzyme gradients of $C_h$ with respect to $T_s$, $C_{hn}$, and $b$ are finite (not NaN) for $Ri \ge 0$ with `SquareRootUnstableFunction`, which checks the guarded square root;
+- `QuadraticCutoffStableFunction` beyond the cutoff ($Ri \ge Ri_c$): fluxes are zero and finite, and Enzyme gradients of the sensible heat flux are checked for NaN; NaNs here are the numerical evidence on which a floor on $C_h$ would be added (section 4);
+- `InverseLinearStableFunction`: the sensible heat flux increases monotonically with $T_a - T_s$ and approaches the saturation value of section 4;
+- finiteness and positivity of $Ri$, $C_h$, and $r_a$ at $V_a =$ `min_windspeed`, at $|T_s - T_a| = 60$ K, with `Float32` and `Float64`;
+- tile consistency: each tile's $C_h$ uses its own skin temperature; energy closure of the aggregation unchanged;
+- `ConstantAerodynamics` results unchanged (existing tests);
+- solve convergence and oscillation tests from section 5 in a single column (`test/surface/skin_temperature.jl` has a `ConstantAerodynamics` setup at line 204 to extend).
+
+The reproduction test against CLIMBER-X's `resist_aer` is deferred (see Originating prompt, answer 9 of the first list; Future work).
+
+AD and accelerator smoke tests, following the existing infrastructure:
+
+- Enzyme: add land columns with `PrescribedAerodynamicResistance` and with `BulkRichardsonAerodynamics` to `test/differentiability/model_integrator_diff.jl` (or a new file), checking finite, nonzero gradients with respect to the prescribed resistance, $b$ and $f_u$, and the roughness lengths; run locally only after the change, per `AGENTS.md`.
+- Reactant: `build_model(::Val{:land_prescribed_aerodynamic_resistance}, arch, NF)` and `build_model(::Val{:land_bulk_richardson_aerodynamics}, arch, NF)` configurations in `test/reactant/setup.jl` (next to `:land_default`, line 275), checked by `correctness.jl` and `autodiff.jl`.
+- GPU: the repository has no general GPU test beyond `isbits` of the adapted state (`test/state_variables.jl:143-146`); the new types are `isbits` structs of `NF`, which a test can assert.
+
+Integration (user-run, not part of the test suite), with the published coupling configured with `PrescribedLandHeatFlux` and `PrescribedLandHumidityFlux` so that Terrarium's fluxes reach the atmosphere: see "Coupled comparison runs".
+
+## Documentation changes
+
+- `docs/src/processes/atmosphere/aerodynamics.md`: new implementation sections for `PrescribedAerodynamicResistance` (input, default, use with the SpeedyWeather coupling) and `BulkRichardsonAerodynamics` (theory, the two stability functions, differences from CLIMBER-X such as the reference height, the temperature in $Ri$, and the wind floor), non-canonical docstrings, and the new kernel functions.
+- New `docs/src/processes/surface_energy/surface_roughness.md` following the page structure in `AGENTS.md`, linked from `aerodynamics.md`.
+- `docs/src/processes/surface_energy/turbulent_fluxes.md` and `docs/src/processes/surface_hydrology/evapotranspiration.md`: note the dependence of $r_a$ on the aerodynamics type and the lag of the conductances.
+- Docstrings of `BulkRichardsonAerodynamics` and the stability function types name the models they follow in a `# References` section: [willeitPALADYNV10Comprehensive2016](@cite) (PALADYN, Eq. 27–28) for `BulkRichardsonAerodynamics`, `SquareRootUnstableFunction`, and `NoStableCorrection`; [willeitEarthSystemModel2022](@cite) (CLIMBER-X v1.0, already in `docs/src/references.bib:444`) for `BulkRichardsonAerodynamics`, `LinearUnstableFunction`, `NoStableCorrection`, and `InverseLinearStableFunction`; Dickinson et al. (1986) (BATS) for `SquareRootUnstableFunction`; Frierson et al. (2006) and SpeedyWeather's `BulkRichardsonDrag` for `QuadraticCutoffStableFunction`; the CLIMBER-X parameter values are cited as code (`climber-x` commit `8914c70`) where the paper does not give them, which has not been checked.
+- `docs/src/references.bib`: Dickinson et al. (1986) (BATS), Yang et al. (2008), Louis (1979) / Louis et al. (1982), Frierson et al. (2006), Holtslag and Boville (1993), as cited; all entries need to be checked against the publications, since only Willeit and Ganopolski (2016) was read for this plan.
+
+## Coupled comparison runs
+
+User-run, not part of the test suite, with the published coupling including both changes of section 6, and configured with `PrescribedLandHeatFlux` and `PrescribedLandHumidityFlux` so that Terrarium's fluxes reach the atmosphere.
+One-year T31 runs with the same configuration as the existing constant-$C_h$ run, comparing land-mean sensible heat in December–February over Northern Hemisphere land between:
+
+1. constant $C_h$ with the old diffusion;
+2. constant $C_h$ with bulk-Richardson diffusion;
+3. `BulkRichardsonAerodynamics` with the defaults (`ConstantSurfaceRoughness`, `SquareRootUnstableFunction`, `NoStableCorrection`) with bulk-Richardson diffusion;
+4. as 3, with `QuadraticCutoffStableFunction` ($Ri_c = 10$);
+5. `PrescribedAerodynamicResistance` from SpeedyWeather's drag with bulk-Richardson diffusion.
+
+Coupled runs with `InverseLinearStableFunction` are deferred until a reference for $f_s$ is found (see Originating prompt, answer 1 of the last list; Future work).
+
+Run 1 versus run 2 gives the winter drop for the published coupling; the 6.6–6.8 W m⁻² quoted in the prompt come from an unreferenced run (see Originating prompt).
+Runs 3–5 show how much of that drop each configuration recovers.
+
+Criterion for the default stable correction (see Originating prompt, answer 2 of the last list), using the threshold confirmed earlier (answer 10 of the first list): a configuration removes the bias if its winter land-mean sensible heat recovers at least half of the drop from run 1 to run 2.
+
+- If run 3 meets the criterion, `NoStableCorrection` stays the default.
+- Otherwise, if run 4 meets it, `QuadraticCutoffStableFunction` becomes the default stable correction of `BulkRichardsonAerodynamics`.
+- If neither meets it, `NoStableCorrection` stays the default and the stable-side options of Future work are reconsidered.
+
+A change of default is recorded in a plan revision before it is made.
+Run 5 is a reference for SpeedyWeather's own stable-side drag; it does not set the default of `BulkRichardsonAerodynamics`.
+
+A complementary offline test, cheap and independent of the atmosphere: a single column under a prescribed strong inversion (air 10 K warmer than the skin, low wind, long-wave cooling), comparing $H$ and the skin temperature evolution between constant $C_h$ and the three stable options (`InverseLinearStableFunction` with test values of $f_s$).
+
+## Known limitations
+
+- Roughness does not depend on vegetation or snow (see Originating prompt, answer 4 of the first list, and the prompt after it): it is the same on both snow tiles and over vegetated and bare surfaces, unless prescribed spatially.
+- No displacement height.
+- The ground–canopy resistance keeps Terrarium's Eq. (30) form and is not stability dependent (see Originating prompt, answer 11 of the first list); CLIMBER-X's default sets it to the bare-soil $r_a$.
+- Momentum exchange is not handled by Terrarium, by design (see Originating prompt, the last prompt): no Terrarium process couples with it, so only $C_h$ is computed. In the published coupling, SpeedyWeather computes the surface momentum flux over land itself (`SurfaceMomentumFlux`, the default of `PrimitiveWetModel`, with the land coefficient `boundary_layer_drag_momentum` of `BulkRichardsonDrag`; `src/models/primitive_wet.jl:92`, `src/parameterizations/surface_fluxes/momentum.jl:35-58`).
+- The vapor conductances lag the skin temperature by one step with `BulkRichardsonAerodynamics` (section 5).
+- No clamps on $Ri$, $C_h$, or $r_a$ beyond the wind floor (see Originating prompt, answer 2 of the second list): at Terrarium's default wind floor, the unstable enhancement can be very large in offline runs (section 4), a zero `aerodynamic_resistance` input gives infinite fluxes (section 2), and `QuadraticCutoffStableFunction` gives $C_h = 0$ and an infinite $r_a$ for $Ri \ge Ri_c$ (section 4).
+- The stable parameters $f_s$ and $Ri_c$ have no value tied to Terrarium's definition of $Ri$: $Ri$ scales with `PrescribedAtmosphere.altitude`, so any value is specific to the reference height it was chosen at, and SpeedyWeather's $Ri_c = 10$ refers to a different $Ri$ (section 4).
+- `PrescribedAerodynamicResistance` in the coupling: per grid cell, the same for both snow tiles, lagged by one atmospheric step, and based on SpeedyWeather's land roughness, which does not see Terrarium's vegetation (see Background).
+- Until the coupling change of section 6 is in place, Terrarium's sensible heat flux and $Ri$ in the published coupling use the in-situ lowest-level temperature, while SpeedyWeather's own land flux uses the temperature lowered to the surface (`surface_condition.jl:56-70`).
+
+## Open questions for the reviewer
+
+None at this time.
+
+## Future work
+
+- PALADYN's surface roughness: roughness from vegetation height, the snow burial blend (`surface_par_lnd.f90:775-777`), and the heat roughness options of CLIMBER-X, which would make the roughness differ between snow tiles.
+- A reproduction test against CLIMBER-X's `resist_aer`, with reference values from a transcription of the Fortran or the compiled subroutine.
+  Terrarium's $g = 9.80665$ m s⁻² (`constants.jl:119`) differs from CLIMBER-X's 9.81 m s⁻² (`constants.f90:64`), a relative difference of 3.4 × 10⁻⁴ in $Ri$; the reference values should use Terrarium's value.
+- A literature reference for the stable factor $f_s$ of `InverseLinearStableFunction`, and then the deferred coupled runs with it (see Originating prompt, answer 1 of the last list).
+- Further stable-side functions considered in an earlier draft: Louis (1979/1982) long-tailed functions, as transcribed in SpeedyWeather's `BulkRichardsonDiffusion` (`vertical_diffusion.jl:427-436`), and Monin–Obukhov similarity with stable stability functions (e.g. Businger–Dyer or Beljaars–Holtslag; from memory, needs verification).
+- A per-cell reference height from the coupler.
+- Vegetation cover and LAI passed from Terrarium to SpeedyWeather's land roughness in the coupling extension.
+
+## Revision log
