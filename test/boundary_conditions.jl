@@ -62,10 +62,10 @@ end
     # soil column: a uniform temperature with zero flux through both boundaries must not evolve, with explicit and
     # with implicit heat conduction
     for bcs in (
-            (temperature = (bottom = GradientBoundaryCondition(0.0),),),
-            PrescribedBottomTemperature(:T_bottom, 5.0),
-            SoilHeatFlux(0.0),
-        ), timestepper in (ForwardEuler(Float64), IMEX(ForwardEuler(Float64), BackwardEuler(Float64)))
+                (temperature = (bottom = GradientBoundaryCondition(0.0),),),
+                PrescribedBottomTemperature(:T_bottom, 5.0),
+                SoilHeatFlux(0.0),
+            ), timestepper in (ForwardEuler(Float64), IMEX(ForwardEuler(Float64), BackwardEuler(Float64)))
         soil = SoilEnergyWaterCarbon(Float64; hydrology = SoilHydrology(Float64, NoFlow()))
         model = SoilModel(grid; soil, timestepper)
         integrator = initialize(model; boundary_conditions = bcs, initializers = (temperature = 5.0, saturation_water_ice = 0.5))
