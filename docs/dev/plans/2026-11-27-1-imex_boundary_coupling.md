@@ -1,6 +1,6 @@
 # Implicit boundary coupling of the soil operators: value conditions on the closure variables and the linearized ground heat flux
 
-> Status: **in progress**. Approved at revision 3 on 2026-12-06; Phase 1 (measurement) is complete; Phases 2 and 3 are in scope (reviewer decision of 2026-12-06: Phase 3 kept, without per-iteration re-linearization), Phase 2 is next.
+> Status: **in progress**. Approved at revision 3 on 2026-12-06; Phase 1 (measurement) and Phase 2 (value conditions on the closure variables, issue #248) are complete and await review; Phase 3 (linearized ground heat flux, per-step linearization only) is next.
 
 Date of initial draft: 2026-11-27
 
@@ -264,7 +264,6 @@ Each phase ends with the full test suite and a draft doc build; the Enzyme and R
 ## Known limitations
 
 - The boundary value of a value condition and the explicit part `F_e` of a linearized flux are evaluated at `tⁿ`, so a time-dependent boundary value lags by one step (accepted by reviewer decision 3); the scheme stays first order.
-- The boundary conductivity of the implicit value flux is that of the boundary cell, while the explicit value flux averages the halo cell in; the two schemes differ at the boundary face by this interpolation.
 - A `MixedCondition` on a closure variable is rejected under implicit routing.
 - The boundary coefficient of a value condition uses the lagged conductivity of the iterate, so with one Picard iteration and phase change at the boundary cell the realized flux is that of the lagged `κ_b`; conservation holds for any iteration count.
 - The heat of water *entering* through a boundary face with a value condition on `pressure_head` is still added explicitly with the Darcy flux at `tⁿ` (`compute_boundary_advective_energy_tendency`), while the water itself moves with the realized implicit flux; energy and water are each conserved, but the entering heat corresponds to the `tⁿ` flux. Outflow is implicit.
@@ -319,3 +318,26 @@ Decided on 2026-12-05 (revision 3):
 >
 > **Revision 5, 2026-12-06 (Claude Fable 5.1). Approved.** Reviewer decision on the Phase 1 results: Phase 3 stays in scope, with the per-step linearization of P3.1 only; the per-iteration re-linearization investigated in P3.0 is dropped (not even as future work), since its effect is 1 to 5% of the time-stepping error.
 > Phase 2 starts next.
+>
+> **Revision 6, 2026-12-06 (Claude Opus 5.5 subagent, recorded by Claude Fable 5.1). Phase 2 implementation notes.**
+> Phase 2 (P2.1 to P2.6) was implemented as planned, with the following deviations.
+> The boundary coefficients are filled by a separate XY kernel rather than in the kernel of the face conductivities, since writing per-column fields from a three-dimensional kernel would race.
+> `compute_implicit_boundary_coefficient!` takes separate fields for the two boundary conditions, because a value condition is evaluated with the fields of the halo fill and an IMEX flux condition on the saturation with those of `compute_z_bcs!`.
+> The explicit value flux interpolates the conductivity with the halo cell, whose saturation is never filled and is zero, so for a wet column the explicit and implicit value fluxes differ by about 13% in conductance; the explicit reproduction test of the heat operator therefore uses a dry column.
+> The ponded-surface case (`Ψ = 0`) saturates the top cell, where an explicit reference is unusable, so a wet-surface case (`Ψ = -0.3`) was added for the explicit reproduction, and the ponded case checks boundedness, the recorded `water_flux`, and that the column gains at most the realized inflow.
+> The maximum error of the step heat test under IMEX is 0.11, against 0.06 explicitly, and its tolerance was raised to 0.15; the profile error of the Dirichlet Stefan variant excludes the two cells next to the front (front error 2.8 mm at 1 h, 4.7 mm at 3 h).
+> `cell_advection_timescale` for explicit heat still reads the halo Darcy flux; only the water-outflow path skips value faces.
+> The `:soil_heat` benchmark now uses the IMEX timestepper, so its committed results describe the earlier explicit runs until the benchmarks are rerun.
+> The examples with `NoFlow` soil dropped their `ForwardEuler` argument but remain explicit, since that is the default timestepper of a `NoFlow` `SoilModel`; the Reactant `soil_heat_*` configurations pass `IMEX(ForwardEuler, BackwardEuler)` explicitly for the same reason.
+> The full test suite (10017 tests), the Enzyme tests of `soil_energy_diff.jl` (the value-condition adjoint matches finite differences to about 1e-11), and the docstring doctests pass, and the draft doc build fails only on InterLinks inventories that cannot be fetched without network access.
+> Under `Implicit()`, the boundary conditions of the closure variable are a required argument of the explicit Richards tendency, so that a missing argument fails with a `MethodError` instead of double counting a value-condition flux.
+> The conservation tests obtain the realized boundary flux by re-solving the final linear system with the stored right-hand side.
+> Open for the reviewer: whether re-solving with the stored right-hand side is acceptable for the tests; whether a `NoFlow` `SoilModel` should now default to IMEX; whether the `:soil_heat` benchmark change and the stale README numbers are acceptable until the next run; and whether the explicit value-flux path should stop reading the halo composition so that both schemes agree for wet columns.
+>
+> **Revision 7, 2026-12-06 (Claude Opus 5.5).** Reviewer decision: the explicit diffusive heat flux through the boundary faces uses the thermal conductivity of the adjacent boundary cell, not the average with the halo cell, whose composition is undefined.
+> A new kernel function `compute_face_thermal_conductivity` averages the conductivities of cells `k − 1` and `k` with the indices clamped to `1, …, Nz`, so interior faces are unchanged and the boundary faces take the boundary cell's value, as in `compute_face_hydraulic_conductivity`.
+> It replaces the `ℑzᵃᵃᶠ` interpolation in both `diffusive_heat_flux` and `compute_implicit_conductivity!`, so the explicit and implicit value fluxes now agree, and the unused `ℑzᵃᵃᶠ` import was removed.
+> The explicit reproduction test of the heat operator now uses a wet column (saturation 0.8); with the previous interpolation, this column gave a small-step difference of 0.013 K and a convergence ratio outside the bounds.
+> Its small step was reduced from `τ / 2` to `τ / 3`, because at `τ / 2` (here `Δt / τ = 0.499995`) forward Euler is at the margin of stability and its undamped odd-even mode at the boundary gives a difference of 0.072 K; below the margin the difference is first order in `Δt` (0.0020, 0.0015, 0.0011, and 0.00074 K at `τ / 2.2`, `τ / 3`, `τ / 4`, and `τ / 6`), and the 0.01 K bound is unchanged.
+> The periodic and step heat diffusion errors are unchanged to all printed digits, and the gradient-condition conservation test passes with the boundary-cell conductivity.
+> The full test suite (10017 tests) passes.
