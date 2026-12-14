@@ -410,6 +410,7 @@ module IMEXSoilRoutingTests
     using Terrarium
     using Test
 
+    using Oceananigans.BoundaryConditions: ValueBoundaryCondition
     using Terrarium: merge_boundary_conditions, implicit_operator, default_timestepping, get_hydrology
 
     const POROSITY = 0.4
@@ -467,6 +468,19 @@ module IMEXSoilRoutingTests
         @test all(operator -> operator isa TridiagonalOperator, operators)
         @test operators.internal_energy !== operators.saturation_water_ice
         @test operators.internal_energy.face_conductivity !== operators.saturation_water_ice.face_conductivity
+        # without value (or IMEX flux) boundary conditions, the operators have no implicit boundary fluxes
+        @test all(operator -> isnothing(operator.boundary), operators)
+        # a value condition on a closure variable gives its operator implicit boundary fluxes
+        value_bcs = merge_boundary_conditions(PrescribedSurfaceTemperature(:T_ub, NF(1)), (pressure_head = (bottom = ValueBoundaryCondition(NF(-2)),),))
+        model = SoilModel(grid; soil = richards_soil(NF), timestepper = implicit_timestepper(NF))
+        integrator = initialize(model; boundary_conditions = value_bcs, initializers = (temperature = 5.0, saturation_water_ice = 0.6))
+        operators = integrator.state.timestepper_cache.implicit.operator.operators
+        @test operators.internal_energy.boundary isa Terrarium.ImplicitBoundaryFlux
+        @test operators.saturation_water_ice.boundary isa Terrarium.ImplicitBoundaryFlux
+        @test operators.internal_energy.boundary !== operators.saturation_water_ice.boundary
+        # under explicit routing of both variables, the same conditions need no implicit operator
+        explicit = initialize(SoilModel(grid; soil = richards_soil(NF), timestepper = ForwardEuler(NF)); boundary_conditions = value_bcs, initializers = (temperature = 5.0, saturation_water_ice = 0.6))
+        @test timestepping(explicit.state, Val(:internal_energy)) === Explicit()
     end
 
 end # module IMEXSoilRoutingTests
