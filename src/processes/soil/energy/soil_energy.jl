@@ -85,8 +85,9 @@ Compute the explicitly integrated part of the internal energy tendency of `energ
 of the tendency is computed. [`Explicit`](@ref): the whole tendency is integrated explicitly, i.e. the
 full divergence of the diffusive and advective heat fluxes. [`Implicit`](@ref): the fluxes through the
 interior faces are integrated by the implicit sub-stepper ([`BackwardEuler`](@ref)), so only the
-diffusive fluxes and the advective inflow through the boundary faces remain. Flux boundary conditions
-are included in both cases.
+diffusive fluxes and the advective inflow through the boundary faces remain, except for the diffusive
+flux through a face with a value condition on `temperature`, which the implicit operator carries. Flux
+boundary conditions are included in both cases.
 """
 function compute_tendencies!(
         state, grid,
@@ -98,7 +99,8 @@ function compute_tendencies!(
     procs = (get_hydrology(soil), get_stratigraphy(soil), get_biogeochemistry(soil))
     tendencies = tendency_fields(state, energy)
     fields = get_fields(state, energy, procs...)
-    launch!(grid, XYZ, compute_tendencies_kernel!, tendencies, fields, energy, timestepping, procs...)
+    temperature_bcs = boundary_conditions_bottom_top(state.temperature)
+    launch!(grid, XYZ, compute_tendencies_kernel!, tendencies, fields, energy, timestepping, temperature_bcs, procs...)
     return nothing
 end
 
@@ -108,12 +110,14 @@ end
     $TYPEDSIGNATURES
 
 Add the explicitly integrated part of the internal energy tendency at `i, j, k` when `internal_energy`
-is integrated explicitly, i.e. the full tendency ([`compute_energy_tendency`](@ref)).
+is integrated explicitly, i.e. the full tendency ([`compute_energy_tendency`](@ref)), which reads the
+boundary conditions on `temperature` from the halo (`temperature_bcs` is not used).
 """
 @propagate_inbounds function compute_energy_tendencies!(
         tendencies, i, j, k, grid, fields,
         energy::SoilThermodynamics,
         ::Explicit,
+        temperature_bcs::NamedTuple,
         args...
     )
     tendencies.internal_energy[i, j, k] += compute_energy_tendency(i, j, k, grid, fields, energy, args...)
@@ -125,17 +129,19 @@ end
 
 Add the explicitly integrated part of the internal energy tendency at `i, j, k` when `internal_energy`
 is integrated implicitly: the interior fluxes belong to the implicit operator, so only the diffusive
-fluxes through the boundary faces ([`compute_boundary_energy_tendency`](@ref)) and the heat of water
-entering through them ([`compute_boundary_advective_energy_tendency`](@ref)) remain.
+fluxes through the boundary faces ([`compute_boundary_energy_tendency`](@ref), which skips faces with a
+value condition in `temperature_bcs`) and the heat of water entering through them
+([`compute_boundary_advective_energy_tendency`](@ref)) remain.
 """
 @propagate_inbounds function compute_energy_tendencies!(
         tendencies, i, j, k, grid, fields,
         energy::SoilThermodynamics,
         ::Implicit,
+        temperature_bcs::NamedTuple,
         args...
     )
     tendencies.internal_energy[i, j, k] +=
-        compute_boundary_energy_tendency(i, j, k, grid, fields, energy, args...) +
+        compute_boundary_energy_tendency(i, j, k, grid, fields, energy, temperature_bcs, args...) +
         compute_boundary_advective_energy_tendency(i, j, k, grid, fields, energy, args...)
     return nothing
 end
@@ -298,7 +304,9 @@ end
     energy_tendency[i, j, k] += compute_boundary_advected_energy_tendency(i, j, k, grid, fields, saturation_tendency, args...)
 end
 
-@kernel inbounds = true function compute_tendencies_kernel!(tendencies, grid, fields, energy::SoilThermodynamics, timestepping::Timestepping, args::Vararg{Any, N}) where {N}
+@kernel inbounds = true function compute_tendencies_kernel!(
+        tendencies, grid, fields, energy::SoilThermodynamics, timestepping::Timestepping, temperature_bcs::NamedTuple, args::Vararg{Any, N}
+    ) where {N}
     i, j, k = @index(Global, NTuple)
-    compute_energy_tendencies!(tendencies, i, j, k, grid, fields, energy, timestepping, args...)
+    compute_energy_tendencies!(tendencies, i, j, k, grid, fields, energy, timestepping, temperature_bcs, args...)
 end
