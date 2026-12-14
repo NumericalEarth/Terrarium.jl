@@ -36,3 +36,9 @@ Implementation of `Oceananigans.BoundaryConditions.getbc` for variable placehold
     field = getproperty(fields, name)
     return @inbounds field[i, j]
 end
+
+# `NamedTuple` `(bottom, top)` of the vertical boundary conditions of `field`, to pass to kernels.
+@inline function boundary_conditions_bottom_top(field::Field)
+    bcs = field.boundary_conditions
+    return (bottom = bcs.bottom, top = bcs.top)
+end
