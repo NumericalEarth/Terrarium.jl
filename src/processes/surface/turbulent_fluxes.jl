@@ -153,7 +153,7 @@ Compute the sensible heat flux at `i, j` based on the current skin temperature a
         constants::PhysicalConstants,
         atmos::AbstractAtmosphere
     )
-    rₐ = aerodynamic_resistance(i, j, grid, fields, atmos) # aerodynamic resistance
+    rₐ = aerodynamic_resistance(i, j, grid, fields, constants, atmos) # aerodynamic resistance
     Tₛ = skin_temperature(i, j, grid, fields, skinT) # skin temperature
     Tₐ = air_temperature(i, j, grid, fields, atmos) # air temperature
     pₐ = air_pressure(i, j, grid, fields, atmos)
@@ -191,7 +191,7 @@ configurations without snow; it is not weighted by a snow-covered area fraction,
     Q_h = if isnothing(surface_hydrology)
         # Direct calculation of evaporative flux without ET coupling
         Tₛ = skin_temperature(i, j, grid, fields, skinT)
-        rₐ = aerodynamic_resistance(i, j, grid, fields, atmos) # aerodynamic resistance
+        rₐ = aerodynamic_resistance(i, j, grid, fields, constants, atmos) # aerodynamic resistance
         Δq = compute_specific_humidity_difference(i, j, grid, fields, atmos, constants, Tₛ)
         Δq / rₐ  # simplified humidity flux w/o separate ET
     else
@@ -231,7 +231,7 @@ of a saturated snow surface does not otherwise depend on the evapotranspiration 
     ) where {NF}
     L_sg = constants.thermodynamics.latent_heat_sublimation
     ρ_w = constants.material.density_water
-    g = sublimation_conductance(i, j, grid, fields, surface_hydrology, atmos)
+    g = sublimation_conductance(i, j, grid, fields, surface_hydrology, constants, atmos)
     E_subl = compute_sublimation_flux(i, j, grid, fields, constants, atmos, g)
     Hₗ = ρ_w * L_sg * E_subl
     return Hₗ

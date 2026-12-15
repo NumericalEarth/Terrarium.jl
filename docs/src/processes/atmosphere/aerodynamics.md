@@ -31,7 +31,9 @@ $5 \times 10^{-3}$.
 
 In Terrarium, wind speed is typically clipped to a small positive minimum $V_{\min}$ (see [`PrescribedAtmosphere`](@ref)) to prevent division by zero in calm conditions.
 
-## Constant aerodynamics
+## Implementations
+
+### Constant aerodynamics
 
 In the simplest case, we can treat $C_h$ as a parameter that is invariant in space and time. This typically does not result in very realistic predictions of surface energy and water fluxes but can be a suitable approximation for idealized simulations and testing.
 
@@ -39,8 +41,114 @@ In the simplest case, we can treat $C_h$ as a parameter that is invariant in spa
 ConstantAerodynamics
 ```
 
+### Prescribed aerodynamic resistance
+
+The aerodynamic resistance $r_a$ can instead be an input field, set by a coupler or read from data. In a coupled simulation, this allows the surface-layer scheme of the atmosphere model, which already accounts for stability and roughness, to determine the resistance seen by the land. The resistance is the same for all surface tiles, does not depend on the skin temperature, and is not bounded from below: a zero input gives infinite fluxes, so every land point must be filled. The ground-to-canopy resistance of [`PALADYNCanopyEvapotranspiration`](@ref) does not use this input.
+
+```@docs; canonical = false
+PrescribedAerodynamicResistance
+```
+
+### Bulk Richardson number aerodynamics
+
+[`BulkRichardsonAerodynamics`](@ref) computes the exchange coefficient from a log-law neutral exchange coefficient $C_{hn}$ based on the roughness lengths of an [`AbstractSurfaceRoughness`](@ref) (see [Surface roughness](@ref surface_roughness_page)),
+
+```math
+\begin{equation}
+C_{hn} = \frac{\kappa^2}{\ln(z_m / z_{0m}) \ln(z_h / z_{0h})},
+\end{equation}
+```
+
+with the von Karman constant $\kappa$, the roughness lengths for momentum $z_{0m}$ and heat $z_{0h}$, and the heights $z_x = \max(z_{\text{ref}}, 10 z_{0x})$, and a correction for the stability of the surface layer based on the bulk Richardson number
+
+```math
+\begin{equation}
+Ri = \frac{g z_{\text{ref}} (T_a - T_s)}{T_a^K V_a^2},
+\end{equation}
+```
+
+which is positive for a stable stratification (air warmer than the skin). The reference height $z_{\text{ref}}$ is the `altitude` of the [`PrescribedAtmosphere`](@ref), $T_a^K$ is the air temperature in Kelvin, and $V_a$ is the wind speed including its lower bound. The exchange coefficient is
+
+```math
+\begin{equation}
+C_h = C_{hn} F(Ri, C_{hn}),
+\end{equation}
+```
+
+where the stability factor $F$ comes from the `stability_function`. The default [`PiecewiseStabilityFunction`](@ref) is piecewise in the sign of $Ri$,
+
+```math
+\begin{equation}
+F(Ri, C_{hn}) = F_u(\min(Ri, 0), C_{hn}) F_s(\max(Ri, 0)),
+\end{equation}
+```
+
+with an unstable branch $F_u \ge 1$ and a stable branch $F_s \le 1$, so that any unstable function can be combined with any stable function. Both are evaluated at the limited argument, so that the product is branch-free, $F_u = 1$ for a stable stratification, and $F_s = 1$ for an unstable one. With the defaults, the scheme follows PALADYN ([willeitPALADYNV10Comprehensive2016](@cite)) and the land component of CLIMBER-X ([willeitEarthSystemModel2022](@cite)).
+
+Differences from CLIMBER-X, which uses 100 m in $Ri$ and 50 m in $C_{hn}$ (`climber-x` commit `8914c70`, not verified against the publication): the reference height of the atmosphere is used for both, so that for the default of 10 m, $Ri$ is a tenth of the CLIMBER-X value for the same temperature difference and wind. Since $Ri \propto z_{\text{ref}}$, the linear unstable function depends only on the product $f_u z_{\text{ref}}$; its default $f_u = 20$ reproduces CLIMBER-X's $f_u = 2$ at 100 m for the default reference height of 10 m. The defaults of the square-root unstable function ($b = 24.5$, from the PALADYN paper, whose reference height was not identified) and of the quadratic cutoff ($Ri_c = 10$, from SpeedyWeather, where it refers to the height of the lowest model level) are not rescaled. All parameters of the stability functions are empirical: they were determined for a particular forcing reference height and may need to be recalibrated when the `altitude` of the atmosphere, i.e. the height of the forcing, differs from it. There is no wind offset in $Ri$ other than the lower bound on the wind speed. There are no clamps on $Ri$, $C_h$, or $r_a$. In the coupling to an atmosphere model, the air temperature input should be the potential temperature referenced to the surface, since $Ri$ requires a potential temperature difference.
+
+The skin temperature is read from the surface tile, so the sensible heat flux depends on the stability at the candidate skin temperature within the skin temperature solve. The evapotranspiration and sublimation conductances are computed before the solve at the stored skin temperature of the tile and are held fixed during it.
+
+```@docs; canonical = false
+BulkRichardsonAerodynamics
+PiecewiseStabilityFunction
+```
+
+#### Unstable stability functions
+
+```math
+\begin{equation}
+F_u^{\text{sqrt}} = 1 + b \sqrt{-C_{hn} Ri}, \qquad F_u^{\text{lin}} = 1 - f_u Ri \qquad (Ri < 0)
+\end{equation}
+```
+
+```@docs; canonical = false
+SquareRootUnstableFunction
+```
+
+```@docs; canonical = false
+LinearUnstableFunction
+```
+
+#### Stable stability functions
+
+```math
+\begin{equation}
+F_s^{\text{none}} = 1, \qquad
+F_s^{\text{inv}} = \frac{1}{1 + f_s Ri}, \qquad
+F_s^{\text{quad}} = \left(1 - \frac{\min(Ri, Ri_c)}{Ri_c}\right)^2 \qquad (Ri \ge 0)
+\end{equation}
+```
+
+!!! warning
+    Neither [`InverseLinearStableFunction`](@ref) nor [`QuadraticCutoffStableFunction`](@ref) has a value tied to the definition of $Ri$ used here, which is proportional to the reference height. With the quadratic cutoff, the exchange coefficient is zero and the aerodynamic resistance infinite for $Ri \ge Ri_c$, and the skin temperature residual can have several roots.
+
+```@docs; canonical = false
+NoStableCorrection
+```
+
+```@docs; canonical = false
+InverseLinearStableFunction
+```
+
+```@docs; canonical = false
+QuadraticCutoffStableFunction
+```
+
+## Methods
+
+```@docs; canonical = false
+reference_height
+aerodynamic_resistance(i, j, grid, fields, constants::PhysicalConstants, atmos::PrescribedAtmosphere)
+```
+
 ## Kernel functions
 
 ```@docs; canonical = false
 drag_coefficient
+compute_aerodynamic_resistance
+compute_bulk_richardson_number
+stability_factor
+unstable_factor
+stable_factor
 ```

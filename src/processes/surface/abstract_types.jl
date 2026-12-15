@@ -1,3 +1,12 @@
+# Surface roughness
+
+"""
+Base type for surface roughness parameterizations, i.e. schemes that provide the aerodynamic roughness
+lengths of the land surface for momentum and heat. Used by aerodynamics schemes that compute the neutral
+exchange coefficient from the roughness (see [`BulkRichardsonAerodynamics`](@ref)).
+"""
+abstract type AbstractSurfaceRoughness{NF} end
+
 # Surface energy processes
 
 """

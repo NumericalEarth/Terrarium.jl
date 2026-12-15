@@ -1,6 +1,6 @@
 # Prescribed and stability-dependent aerodynamic resistance following PALADYN
 
-> Status: **in progress**. Plan approved; Phase 1 implementation started.
+> Status: **in progress**. Phase 1 and Revisions 1 and 2 implemented in the working tree (uncommitted).
 
 Date of initial draft: 2026-12-14
 
@@ -245,7 +245,7 @@ Consequences for this plan:
 All new quantities are computed lazily inside the existing kernel-function call chain of `aerodynamic_resistance`; the only new state variables are input fields of the prescribed options:
 
 - **`PrescribedAerodynamicResistance <: AbstractAerodynamics`** (atmosphere): $r_a$ is read from an input field.
-- **`BulkRichardsonAerodynamics <: AbstractAerodynamics`** (atmosphere): evaluates, inline in `drag_coefficient`, the neutral exchange coefficient $C_{hn}$ from the roughness lengths of its `surface_roughness` component, the bulk Richardson number from `fields.skin_temperature`, and $C_h = C_{hn}\, F(Ri)$ with $F$ from its `unstable` and `stable` components.
+- **`BulkRichardsonAerodynamics <: AbstractAerodynamics`** (atmosphere): evaluates, inline in `drag_coefficient`, the neutral exchange coefficient $C_{hn}$ from the roughness lengths of its `surface_roughness` component, the bulk Richardson number from `fields.skin_temperature`, and $C_h = C_{hn}\, F(Ri)$ with $F$ from its `stability_function` component (by default a `PiecewiseStabilityFunction` with an `unstable` and a `stable` branch).
 - **`AbstractSurfaceRoughness`** (surface), with:
   - `ConstantSurfaceRoughness`: constant momentum and heat roughness lengths;
   - `PrescribedSurfaceRoughness`: momentum and heat roughness lengths as input fields.
@@ -265,13 +265,13 @@ There are no changes to `SurfaceEnergyBalance`, `LandModel`, or `SurfaceEnergyMo
 `aerodynamic_resistance(i, j, grid, fields, atmos::PrescribedAtmosphere)` currently computes $1/(C_h V_a)$ itself (`prescribed_atmosphere.jl:120-126`).
 To let an aerodynamics type supply $r_a$ directly, it delegates to a new kernel function on the aerodynamics type:
 
-- `aerodynamic_resistance(i, j, grid, fields, atmos::PrescribedAtmosphere, constants)` calls `compute_aerodynamic_resistance(i, j, grid, fields, atmos.aerodynamics, constants, atmos)`;
+- `aerodynamic_resistance(i, j, grid, fields, constants, atmos::PrescribedAtmosphere)` calls `compute_aerodynamic_resistance(i, j, grid, fields, atmos.aerodynamics, constants, atmos)`;
 - the generic method `compute_aerodynamic_resistance(i, j, grid, fields, aero::AbstractAerodynamics, constants, atmos)` returns $1/(C_h V_a)$ with $C_h$ from `drag_coefficient(i, j, grid, fields, aero, constants, atmos)`, which keeps the current behavior for `ConstantAerodynamics` and is used by `BulkRichardsonAerodynamics`;
 - `PrescribedAerodynamicResistance` overrides `compute_aerodynamic_resistance` (section 2).
 
 A distinct name is used for the inner function because a seven-argument `aerodynamic_resistance` already exists for the ground–canopy resistance (`canopy_evapotranspiration.jl:331`).
 
-Signature change: `drag_coefficient` and `aerodynamic_resistance` gain trailing `constants::PhysicalConstants` (for $g$, $\kappa$, and the Kelvin conversion) so that the constants are not duplicated in the scheme (see Originating prompt, answer 2 of the first list).
+Signature change: `drag_coefficient` and `aerodynamic_resistance` gain the argument `constants::PhysicalConstants` (for $g$, $\kappa$, and the Kelvin conversion) so that the constants are not duplicated in the scheme (see Originating prompt, answer 2 of the first list); following the standard argument order, `constants` precedes `atmos` (Revision 3).
 `ConstantAerodynamics` and `PrescribedAerodynamicResistance` ignore it.
 `constants` is in scope at four of the five call sites listed in the background: `turbulent_fluxes.jl:156` and `:194`, `bare_ground_evaporation.jl:145`, and `canopy_evapotranspiration.jl:226`.
 The fifth, `compute_sublimation_conductance` (`evapotranspiration_base.jl:123`), does not take `constants`, and neither do two of its callers, `compute_sublimation_conductance!` (`:135-136`) and `sublimation_conductance(..., ::Nothing, atmos)` (`:148`).
@@ -330,19 +330,21 @@ New type in `src/processes/atmosphere/aerodynamics.jl`, named for its method, a 
 | Field | Default |
 | --- | --- |
 | `surface_roughness::AbstractSurfaceRoughness` | `ConstantSurfaceRoughness(NF)` |
-| `unstable::AbstractUnstableFunction` | `SquareRootUnstableFunction(NF)` |
-| `stable::AbstractStableFunction` | `NoStableCorrection(NF)` |
+| `stability_function::AbstractStabilityFunction` | `PiecewiseStabilityFunction(NF)` |
 
 `variables(aero::BulkRichardsonAerodynamics)` returns `variables(aero.surface_roughness)`.
 
-Stability functions: the unstable and stable sides are separate components, so that any unstable form can be paired with any stable form (see Originating prompt, answer 3 of the second list, and the last prompt).
-New abstract types `AbstractUnstableFunction{NF}` and `AbstractStableFunction{NF}` in `src/processes/atmosphere/abstract_types.jl`; concrete types in `aerodynamics.jl`.
+Stability functions (see Originating prompt, answer 3 of the second list; Revision 1): `BulkRichardsonAerodynamics` has a single `stability_function` component.
+The only stability function type for now is `PiecewiseStabilityFunction`, with an `unstable` and a `stable` branch, so that any unstable form can be paired with any stable form; a scheme whose two sides are not independent (e.g. Monin–Obukhov, Future work) can later be added as another subtype of `AbstractStabilityFunction`.
+New abstract types `AbstractStabilityFunction{NF}`, `AbstractUnstableFunction{NF}`, and `AbstractStableFunction{NF}` in `src/processes/atmosphere/abstract_types.jl`; concrete types in `aerodynamics.jl`.
 The names describe the functional form; the docstrings name the models that use them:
 
-| Type | Parameter | Symbol | Default | Source | Bounds |
+| Type | Field or parameter | Symbol | Default | Source | Bounds |
 | --- | --- | --- | --- | --- | --- |
+| `PiecewiseStabilityFunction` (default) | `unstable::AbstractUnstableFunction` | | `SquareRootUnstableFunction(NF)` | | |
+| | `stable::AbstractStableFunction` | | `NoStableCorrection(NF)` | | |
 | `SquareRootUnstableFunction` (default) | `unstable_coefficient` | $b$ | 24.5 | PALADYN paper Eq. (28) | `Nonnegative` |
-| `LinearUnstableFunction` | `unstable_factor` | $f_u$ | 2 | CLIMBER-X `lnd_par.nml:48` | `Nonnegative` |
+| `LinearUnstableFunction` | `unstable_factor` | $f_u$ | 20 | CLIMBER-X `lnd_par.nml:48` ($f_u = 2$ at 100 m), rescaled to 10 m (Revision 2) | `Nonnegative` |
 | `NoStableCorrection` (default) | | | | PALADYN paper; CLIMBER-X with `f_Ri_stab = 0` | |
 | `InverseLinearStableFunction` | `stable_factor` | $f_s$ | none (required keyword) | form of CLIMBER-X `surface_par_lnd.f90:827-828` | `Positive` |
 | `QuadraticCutoffStableFunction` | `critical_richardson_number` | $Ri_c$ | 10 | SpeedyWeather `BulkRichardsonDrag` (`drag.jl:58-59`) | `Positive` |
@@ -372,7 +374,9 @@ F(Ri, C_{hn}) = F_u(\min(Ri, 0), C_{hn})\; F_s(\max(Ri, 0)).
   Beyond some inversion strength the downward flux decreases with increasing $T_a - T_s$, so the residual can have several roots (section 5).
 - $f_s$ and $Ri_c$ act on $Ri$, which is proportional to $z_{\text{ref}}$: a value chosen at one reference height is not transferable to another, and SpeedyWeather's $Ri_c = 10$ refers to its own $Ri$ at the height of the lowest model level with virtual temperatures.
 
-Example: for $Ri = -1$ and $C_{hn} = 3 \times 10^{-3}$, $F_u$ is about 2.3 (square root) and 3 (linear); for $Ri = -10$, about 5.2 and 21.
+Example: for $Ri = -1$ and $C_{hn} = 3 \times 10^{-3}$, $F_u$ is about 2.3 (square root) and 3 (linear with CLIMBER-X's $f_u = 2$); for $Ri = -10$, about 5.2 and 21. With the default $f_u = 20$, the linear values are 21 and 201.
+
+Defaults and the reference height (Revision 2): since $Ri \propto z_{\text{ref}}$, the linear form depends only on $f_u z_{\text{ref}}$. CLIMBER-X uses $f_u = 2$ (`lnd_par.nml:48`) with 100 m hard-coded in $Ri$ (`surface_par_lnd.f90:818`), i.e. $f_u z_{\text{ref}} = 200$ m, so the default is $f_u = 20$ for the default `altitude` of 10 m (`prescribed_atmosphere.jl:83`); for another reference height the equivalent value is $(200\ \text{m})/z_{\text{ref}}$. The defaults $b = 24.5$ and $Ri_c = 10$ are not rescaled: the reference height of the paper's Eq. (27) was not identified, and SpeedyWeather's $Ri_c$ refers to the height of its lowest model level, which varies between grid cells. The docstrings document this.
 
 Kernel functions (all branch-free, `@inline`, `NF`-generic):
 
@@ -388,14 +392,14 @@ r_a = \frac{1}{C_h V_a}.
 - $T_a - T_s$ is formed in °C and $T_a^K$ is the air temperature in Kelvin, which is algebraically the CLIMBER-X form $(1 - T_s/T_a)$.
   $T_s$ is `fields.skin_temperature`; $T_a$ is the `air_temperature` input as provided, which in the published coupling becomes the surface-lowered temperature (section 6).
 - There are no clamps on $Ri$, $C_h$, or $r_a$ beyond the existing wind floor, as in CLIMBER-X (see Background; Originating prompt, answer 8 of the first list and answer 2 of the second list); clamps are added only if the tests or runs show they are needed.
-- `compute_bulk_richardson_number(i, j, grid, fields, aero, constants, atmos)`, `unstable_factor(unstable, x, C_hn)` and `stable_factor(stable, y)` for each stability function, and `drag_coefficient(i, j, grid, fields, aero::BulkRichardsonAerodynamics, constants, atmos)`, which calls `compute_neutral_exchange_coefficient` on `aero.surface_roughness` and the two factor functions on `aero.unstable` and `aero.stable`.
+- `compute_bulk_richardson_number(i, j, grid, fields, aero, constants, atmos)`; `stability_factor(stability_function::PiecewiseStabilityFunction, Ri, C_hn)`, which returns $F_u(\min(Ri, 0), C_{hn})\, F_s(\max(Ri, 0))$ from `unstable_factor(stability_function.unstable, x, C_hn)` and `stable_factor(stability_function.stable, y)`; and `drag_coefficient(i, j, grid, fields, aero::BulkRichardsonAerodynamics, constants, atmos)`, which calls `compute_neutral_exchange_coefficient` on `aero.surface_roughness` and `stability_factor` on `aero.stability_function`.
 - Evaluating each side at $\min(Ri, 0)$ or $\max(Ri, 0)$ keeps the product branch-free, gives $F_u = 1$ on the stable side and $F_s = 1$ on the unstable side, and avoids evaluating $1/(1 + f_s y)$ at negative $y$, where it could be infinite and give NaN adjoints under Enzyme or Reactant even if not selected.
 - `SquareRootUnstableFunction`: the derivative of $\sqrt{x}$ is infinite at $x = 0$, i.e. for all $Ri \ge 0$, which gives NaN adjoints ($\infty \cdot 0$) even though the value is 0.
   The square root is therefore evaluated as `ifelse(x > 0, sqrt(ifelse(x > 0, x, one(x))), zero(x))`, the pattern SpeedyWeather uses for the same problem (`safe_wind_speed`, `src/parameterizations/surface_fluxes/surface_roughness.jl:527-537`).
 - Positivity and finiteness: $F_u \ge 1$ for both unstable forms; $0 < F_s \le 1$ for `InverseLinearStableFunction` and $0 \le F_s \le 1$ for `QuadraticCutoffStableFunction`.
   $Ri$ is finite because `windspeed` is floored at `min_windspeed > 0`; $r_a$ is finite except with `QuadraticCutoffStableFunction` for $Ri \ge Ri_c$ (see above).
   The bound is loose at Terrarium's default floor: for $|T_a - T_s| = 60$ K, $T_a = 273.15$ K, $z_{\text{ref}} = 10$ m, and the default roughness ($C_{hn} \approx 2.6 \times 10^{-3}$), $|Ri|$ is about 2.2 × 10⁵ at $V_a = 0.01$ m/s and about 22 at 1 m/s.
-  On the unstable side this gives $F_u$ of about 580 and 6.8 with the square-root form, and about 4.3 × 10⁵ and 44 with the linear form ($f_u = 2$).
+  On the unstable side this gives $F_u$ of about 580 and 6.8 with the square-root form, and about 4.3 × 10⁶ and 430 with the linear form ($f_u = 20$).
   CLIMBER-X's land wind does not go below 1 m/s (see Background); in the published coupling, the gusts bound the wind from below; offline, `min_windspeed` can be raised if needed.
 
 No diagnostic variables are added: $Ri$ and $C_h$ can be recomputed from the state with the kernel functions above when needed.
@@ -455,11 +459,11 @@ Change 1 does not depend on this plan's Terrarium changes; change 2 requires a T
 
 Phase 1, in commit-sized steps:
 
-1. `src/processes/atmosphere/aerodynamics.jl`, `prescribed_atmosphere.jl`, the five callers, the sublimation conductance functions, and `test/surface/surface_tiles.jl:226` (section 1): add `compute_aerodynamic_resistance` and the trailing `constants` argument to `drag_coefficient` and `aerodynamic_resistance`, and update their docstring signatures; add `reference_height(atmos)`.
+1. `src/processes/atmosphere/aerodynamics.jl`, `prescribed_atmosphere.jl`, the five callers, the sublimation conductance functions, and `test/surface/surface_tiles.jl:226` (section 1): add `compute_aerodynamic_resistance` and the `constants` argument (before `atmos`) to `drag_coefficient` and `aerodynamic_resistance`, and update their docstring signatures; add `reference_height(atmos)`.
    No behavior change; existing tests must pass with only the updated call in `surface_tiles.jl`.
 2. `src/processes/atmosphere/aerodynamics.jl`: `PrescribedAerodynamicResistance`, its kernel functions and `variables`, and tests (section 2); export from `src/processes/processes.jl`.
 3. `src/processes/surface/abstract_types.jl`, new `src/processes/surface/surface_roughness.jl`, and its `include` in `src/processes/processes.jl`: `AbstractSurfaceRoughness`, `ConstantSurfaceRoughness`, `PrescribedSurfaceRoughness`, and their kernel functions (section 3); export.
-4. `src/processes/atmosphere/abstract_types.jl` and `aerodynamics.jl`: `AbstractUnstableFunction`, `AbstractStableFunction`, `SquareRootUnstableFunction`, `LinearUnstableFunction`, `NoStableCorrection`, `BulkRichardsonAerodynamics`, their kernel functions, and `variables` (section 4); export.
+4. `src/processes/atmosphere/abstract_types.jl` and `aerodynamics.jl`: `AbstractStabilityFunction`, `AbstractUnstableFunction`, `AbstractStableFunction`, `PiecewiseStabilityFunction`, `SquareRootUnstableFunction`, `LinearUnstableFunction`, `NoStableCorrection`, `BulkRichardsonAerodynamics`, their kernel functions, and `variables` (section 4); export.
 5. `src/processes/atmosphere/aerodynamics.jl`: `InverseLinearStableFunction` and `QuadraticCutoffStableFunction` with their kernel functions and tests; export.
 6. Docstrings of the evapotranspiration conductances that state they are independent of the skin temperature (`evapotranspiration_base.jl:1-16`, `:25`, `:34-40`, `:117-122`; `canopy_evapotranspiration.jl:89`, `:209-210`, `:231`; `bare_ground_evaporation.jl:61`, `:136`): reword to "held fixed during the skin temperature solve" since with `BulkRichardsonAerodynamics` they depend on the stored skin temperature.
 7. Tests and documentation (below).
@@ -474,14 +478,14 @@ The `constants` argument is a breaking change for any external code calling `aer
 Exported from `src/processes/processes.jl` (proposed):
 
 - `PrescribedAerodynamicResistance` and `BulkRichardsonAerodynamics`, next to `ConstantAerodynamics` (`processes.jl:34`);
-- `SquareRootUnstableFunction`, `LinearUnstableFunction`, `NoStableCorrection`, `InverseLinearStableFunction`, and `QuadraticCutoffStableFunction`;
+- `PiecewiseStabilityFunction`, `SquareRootUnstableFunction`, `LinearUnstableFunction`, `NoStableCorrection`, `InverseLinearStableFunction`, and `QuadraticCutoffStableFunction`;
 - `PrescribedSurfaceRoughness`.
 
 Not exported:
 
-- the abstract types `AbstractSurfaceRoughness`, `AbstractUnstableFunction`, and `AbstractStableFunction`;
+- the abstract types `AbstractSurfaceRoughness`, `AbstractStabilityFunction`, `AbstractUnstableFunction`, and `AbstractStableFunction`;
 - `ConstantSurfaceRoughness`, which has the same name as a type exported by SpeedyWeather (see Background), so that `using SpeedyWeather, Terrarium` gives no ambiguity (see Originating prompt, answer 4 of the second list); it is the default of `BulkRichardsonAerodynamics` and otherwise reached as `Terrarium.ConstantSurfaceRoughness`;
-- the kernel functions and accessors (`compute_aerodynamic_resistance`, `compute_neutral_exchange_coefficient`, `compute_bulk_richardson_number`, `unstable_factor`, `stable_factor`, `momentum_roughness_length`, `heat_roughness_length`, `reference_height`), consistent with `drag_coefficient` and `aerodynamic_resistance`, which are not exported.
+- the kernel functions and accessors (`compute_aerodynamic_resistance`, `compute_neutral_exchange_coefficient`, `compute_bulk_richardson_number`, `stability_factor`, `unstable_factor`, `stable_factor`, `momentum_roughness_length`, `heat_roughness_length`, `reference_height`), consistent with `drag_coefficient` and `aerodynamic_resistance`, which are not exported.
 
 New state variables: the input `aerodynamic_resistance` (only with `PrescribedAerodynamicResistance`) and the inputs `momentum_roughness_length` and `heat_roughness_length` (only with `PrescribedSurfaceRoughness`); no auxiliary or prognostic variables.
 
@@ -527,7 +531,7 @@ One-year T31 runs with the same configuration as the existing constant-$C_h$ run
 1. constant $C_h$ with the old diffusion;
 2. constant $C_h$ with bulk-Richardson diffusion;
 3. `BulkRichardsonAerodynamics` with the defaults (`ConstantSurfaceRoughness`, `SquareRootUnstableFunction`, `NoStableCorrection`) with bulk-Richardson diffusion;
-4. as 3, with `QuadraticCutoffStableFunction` ($Ri_c = 10$);
+4. as 3, with `PiecewiseStabilityFunction(NF; stable = QuadraticCutoffStableFunction(NF))` ($Ri_c = 10$);
 5. `PrescribedAerodynamicResistance` from SpeedyWeather's drag with bulk-Richardson diffusion.
 
 Coupled runs with `InverseLinearStableFunction` are deferred until a reference for $f_s$ is found (see Originating prompt, answer 1 of the last list; Future work).
@@ -573,3 +577,37 @@ None at this time.
 - Vegetation cover and LAI passed from Terrarium to SpeedyWeather's land roughness in the coupling extension.
 
 ## Revision log
+
+### Revision 1 (2026-12-14, Claude Opus 5.5)
+
+> Now that I am seeing the code, I think it would it would be better to have a single `stability_function` type and field on `BulkRichardsonAerodynamics` which itself has a field for the `stable_correction`.
+
+> would it make more sense for the stability function to have two separate fields for the unstable and stable branches?
+
+> I'm fine with PiecewiseStabilityFunction, let's go with option C. The revision is approved.
+
+- `BulkRichardsonAerodynamics` has a single field `stability_function::AbstractStabilityFunction` (default `PiecewiseStabilityFunction(NF)`) instead of the separate `unstable` and `stable` fields chosen in the follow-up answers ("Separate fields").
+- `PiecewiseStabilityFunction` holds the two branches, `unstable::AbstractUnstableFunction` (default `SquareRootUnstableFunction(NF)`) and `stable::AbstractStableFunction` (default `NoStableCorrection(NF)`); the branch types keep their names, forms, parameters, and defaults.
+- New abstract type `AbstractStabilityFunction` (not exported), so that a scheme whose two sides are not independent can be added later as another subtype; new exported type `PiecewiseStabilityFunction`.
+- New kernel function `stability_factor(stability_function, Ri, C_hn)` combines `unstable_factor` and `stable_factor`.
+- Code changes for this revision (to the uncommitted Phase 1 implementation): `src/processes/atmosphere/abstract_types.jl`, `src/processes/atmosphere/aerodynamics.jl`, the exports in `src/processes/processes.jl`, `test/atmosphere/aerodynamics.jl`, `test/surface/skin_temperature.jl`, `test/differentiability/aerodynamics_diff.jl`, and `docs/src/processes/atmosphere/aerodynamics.md`.
+
+### Revision 2 (2026-12-15, Claude Opus 5.5)
+
+> I think I may have misunderstood the issue with the reference heights before. Can you explain why CLIMBER-X has a different reference height for Ri and C_hn?
+
+> ok then change those defaults and document where the calculation comes from
+
+- The default `unstable_factor` of `LinearUnstableFunction` changes from 2 to 20, which reproduces CLIMBER-X's product $f_u z_{\text{ref}} = 2 \times 100$ m at the default reference height of 10 m (section 4).
+- The defaults $b = 24.5$ and $Ri_c = 10$ are unchanged, because no reference height is known for which to rescale them; their docstrings and the docs page say so.
+- These parameters need to be recalibrated for alternative choices of atmospheric reference height, and the docstrings document this requirement.
+- CLIMBER-X background: the land model uses 50 m in $C_{hn}$ (namelist `z_sfl`) and a hard-coded 100 m in $Ri$; its sea-ice and surface-mass-balance schemes and the atmosphere's diagnostic $Ri$ use the global constant `z_sfl = 100` m for both (`surface_par_sic.f90:532`, `:548-549`; `smb_surface_par.f90:416`, `:419`; `atm_out.f90:1736`; `constants.f90:75`). The land module's import of the global constant is commented out (`surface_par_lnd.f90:29`). The public git history starts with the initial commit of 2024-07-09, which already contains both heights, so no reason for the difference is documented.
+- Code changes: `src/processes/atmosphere/stability_functions.jl` (default and docstrings; the stability function types were moved to this file from `aerodynamics.jl` by the reviewer), `test/atmosphere/aerodynamics.jl`, and `docs/src/processes/atmosphere/aerodynamics.md`.
+
+### Revision 3 (2026-12-15, Claude Opus 5.5)
+
+> I believe the standard argument order we follow is `constants` then `atmos`. Update the aerodynamic_resistance function to follow this.
+
+- `aerodynamic_resistance(i, j, grid, fields, atmos, constants)` becomes `aerodynamic_resistance(i, j, grid, fields, constants, atmos)`, matching `drag_coefficient`, `compute_aerodynamic_resistance`, and the sublimation conductance functions, which already take `constants` before `atmos`.
+- Code changes: the definition and docstring in `src/processes/atmosphere/prescribed_atmosphere.jl`; the callers in `turbulent_fluxes.jl` (two), `bare_ground_evaporation.jl`, `canopy_evapotranspiration.jl`, and `evapotranspiration_base.jl`; `test/surface/surface_tiles.jl:226`; `test/atmosphere/aerodynamics.jl:33`; and the `@docs` entry in `docs/src/processes/atmosphere/aerodynamics.md`.
+- The ground–canopy method `aerodynamic_resistance(i, j, grid, fields, atmos, evapotranspiration, vegetation)` takes no `constants` and is unchanged.

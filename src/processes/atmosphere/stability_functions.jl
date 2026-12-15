@@ -1,0 +1,256 @@
+"""
+Base type for the unstable (upward heat flux, negative bulk Richardson number) branch of a
+[`PiecewiseStabilityFunction`](@ref).
+"""
+abstract type AbstractUnstableFunction{NF} end
+
+"""
+Base type for the stable (downward heat flux, positive bulk Richardson number) branch of a
+[`PiecewiseStabilityFunction`](@ref).
+"""
+abstract type AbstractStableFunction{NF} end
+
+# Stability functions of BulkRichardsonAerodynamics
+
+"""
+    $TYPEDEF
+
+Unstable branch of a [`PiecewiseStabilityFunction`](@ref) with the square-root form
+
+```math
+F_u = 1 + b \\sqrt{-C_{hn} Ri}
+```
+
+for the bulk Richardson number `Ri < 0` and the neutral exchange coefficient `Cₕₙ`. This is Eq. (28) of
+PALADYN ([willeitPALADYNV10Comprehensive2016](@cite)), which the paper attributes to BATS (Dickinson et al.,
+1986, not in the bibliography).
+
+`Ri` is proportional to the reference height of the atmosphere (see [`compute_bulk_richardson_number`](@ref)),
+the height of the forcing. The default `b = 24.5` is the value of Eq. (28) as published; it is an empirical
+coefficient, and the reference height for which it was determined was not identified. It is not rescaled, so
+it may need to be recalibrated for other forcing reference heights.
+
+Properties:
+$FIELDS
+
+# References
+* [willeitPALADYNV10Comprehensive2016](@cite) Willeit and Ganopolski, Geoscientific Model Development (2016)
+* Dickinson et al., NCAR Technical Note NCAR/TN-275+STR (1986), Biosphere-Atmosphere Transfer Scheme (BATS) for the NCAR Community Climate Model
+"""
+@parameterized @kwdef struct SquareRootUnstableFunction{NF} <: AbstractUnstableFunction{NF}
+    "Coefficient of the unstable enhancement (dimensionless)"
+    @param unstable_coefficient::NF = 24.5 (bounds = Nonnegative,)
+end
+
+SquareRootUnstableFunction(::Type{NF}; kwargs...) where {NF} = SquareRootUnstableFunction{NF}(; kwargs...)
+
+"""
+    $TYPEDEF
+
+Unstable branch of a [`PiecewiseStabilityFunction`](@ref) with the linear form
+
+```math
+F_u = 1 - f_u Ri
+```
+
+for the bulk Richardson number `Ri < 0`, as implemented in CLIMBER-X ([willeitEarthSystemModel2022](@cite);
+`src/lnd/surface_par_lnd.f90` of `climber-x` commit `8914c70`, labeled "following BATS" in a code comment;
+not verified).
+
+`Ri` is proportional to the reference height `z_ref` (see [`compute_bulk_richardson_number`](@ref)), so the
+enhancement depends only on the product `f_u z_ref`. CLIMBER-X uses `f_Ri_unstab = 2` (`nml/lnd_par.nml`)
+with a reference height of 100 m hard-coded in its Richardson number (`surface_par_lnd.f90`, line 818), i.e.
+`f_u z_ref = 200 m`. The default `f_u = 20` reproduces this product for the default reference height
+`z_ref = 10` m of [`PrescribedAtmosphere`](@ref) (its `altitude`); for another reference height, the
+equivalent value is `f_u = (200 m) / z_ref`. The CLIMBER-X value is an empirical model parameter (its
+Richardson number uses 100 m although its forcing is a 2 m air temperature), so `f_u` may need to be
+recalibrated for other forcing reference heights rather than only rescaled.
+
+Properties:
+$FIELDS
+
+# References
+* [willeitEarthSystemModel2022](@cite) Willeit et al., Geoscientific Model Development (2022)
+"""
+@parameterized @kwdef struct LinearUnstableFunction{NF} <: AbstractUnstableFunction{NF}
+    "Factor of the unstable enhancement (dimensionless)"
+    @param unstable_factor::NF = 20 (bounds = Nonnegative,)
+end
+
+LinearUnstableFunction(::Type{NF}; kwargs...) where {NF} = LinearUnstableFunction{NF}(; kwargs...)
+
+"""
+    $TYPEDEF
+
+Stable branch of a [`PiecewiseStabilityFunction`](@ref) without any stable correction, `Fₛ = 1`. This
+is the configuration of the PALADYN paper ([willeitPALADYNV10Comprehensive2016](@cite)), which has no stable
+branch, and of CLIMBER-X ([willeitEarthSystemModel2022](@cite)) with `f_Ri_stab = 0`.
+
+# References
+* [willeitPALADYNV10Comprehensive2016](@cite) Willeit and Ganopolski, Geoscientific Model Development (2016)
+* [willeitEarthSystemModel2022](@cite) Willeit et al., Geoscientific Model Development (2022)
+"""
+struct NoStableCorrection{NF} <: AbstractStableFunction{NF} end
+
+NoStableCorrection(::Type{NF}) where {NF} = NoStableCorrection{NF}()
+
+"""
+    $TYPEDEF
+
+Stable branch of a [`PiecewiseStabilityFunction`](@ref) with the inverse-linear form
+
+```math
+F_s = \\frac{1}{1 + f_s Ri}
+```
+
+for the bulk Richardson number `Ri ≥ 0`. This is the stable branch of the code of CLIMBER-X
+([willeitEarthSystemModel2022](@cite); `surface_par_lnd.f90` of `climber-x` commit `8914c70`) with a nonzero
+`f_s`, which CLIMBER-X sets to zero. There is no default for `stable_factor`: no value is established for
+the definition of `Ri` used here, which is proportional to the reference height. Like the other parameters of
+the stability functions, `f_s` is empirical and needs to be calibrated for the forcing reference height used.
+
+Properties:
+$FIELDS
+
+# References
+* [willeitEarthSystemModel2022](@cite) Willeit et al., Geoscientific Model Development (2022)
+"""
+@parameterized @kwdef struct InverseLinearStableFunction{NF} <: AbstractStableFunction{NF}
+    "Factor of the stable reduction (dimensionless)"
+    @param stable_factor::NF (bounds = Positive,)
+end
+
+InverseLinearStableFunction(::Type{NF}; kwargs...) where {NF} = InverseLinearStableFunction{NF}(; kwargs...)
+
+"""
+    $TYPEDEF
+
+Stable branch of a [`PiecewiseStabilityFunction`](@ref) with the quadratic cutoff form
+
+```math
+F_s = \\left(1 - \\frac{\\min(Ri, Ri_c)}{Ri_c}\\right)^2
+```
+
+for the bulk Richardson number `Ri ≥ 0` and the critical bulk Richardson number `Ri_c`. This is the stable
+factor of the `BulkRichardsonDrag` of SpeedyWeather.jl, which follows [friersonGrayRadiationAquaplanetMoist2006](@cite). For `Ri ≥ Ri_c` the factor is zero, so the exchange coefficient vanishes and the aerodynamic
+resistance is infinite. The default `Ri_c = 10` is the value of SpeedyWeather's `BulkRichardsonDrag`, where
+it refers to the Richardson number at the height of the lowest model level, which varies between grid cells,
+with virtual temperatures. `Ri` here is proportional to the reference height of the atmosphere, so the
+equivalent value would scale with the ratio of the two heights; since SpeedyWeather's height is not a single
+number, the default is not rescaled. `Ri_c` is empirical and may need to be recalibrated for other forcing
+reference heights.
+
+Properties:
+$FIELDS
+
+# References
+* [friersonGrayRadiationAquaplanetMoist2006](@cite) Frierson et al., Journal of the Atmospheric Sciences (2006)
+"""
+@parameterized @kwdef struct QuadraticCutoffStableFunction{NF} <: AbstractStableFunction{NF}
+    "Critical bulk Richardson number above which the exchange vanishes (dimensionless)"
+    @param critical_richardson_number::NF = 10 (bounds = Positive,)
+end
+
+QuadraticCutoffStableFunction(::Type{NF}; kwargs...) where {NF} = QuadraticCutoffStableFunction{NF}(; kwargs...)
+
+"""
+    $TYPEDSIGNATURES
+
+Unstable stability factor `Fᵤ ≥ 1` for `x = min(Ri, 0)`, the unstable part of the bulk Richardson number,
+and the neutral exchange coefficient `Cₕₙ`. The square root of the [`SquareRootUnstableFunction`](@ref) is
+guarded so that its derivative is finite at `x = 0` (otherwise `∞ ⋅ 0` gives NaN adjoints).
+"""
+@inline function unstable_factor(unstable::SquareRootUnstableFunction, x, Cₕₙ)
+    b = unstable.unstable_coefficient
+    arg = -Cₕₙ * x
+    is_unstable = arg > zero(arg)
+    safe_arg = ifelse(is_unstable, arg, one(arg))
+    root = ifelse(is_unstable, sqrt(safe_arg), zero(arg))
+    Fᵤ = 1 + b * root
+    return Fᵤ
+end
+
+@inline function unstable_factor(unstable::LinearUnstableFunction, x, Cₕₙ)
+    fᵤ = unstable.unstable_factor
+    Fᵤ = 1 - fᵤ * x
+    return Fᵤ
+end
+
+"""
+    $TYPEDSIGNATURES
+
+Stable stability factor `Fₛ` for `y = max(Ri, 0)`, the stable part of the bulk Richardson number.
+"""
+@inline stable_factor(::NoStableCorrection, y) = one(y)
+
+@inline function stable_factor(stable::InverseLinearStableFunction, y)
+    fₛ = stable.stable_factor
+    Fₛ = 1 / (1 + fₛ * y)
+    return Fₛ
+end
+
+@inline function stable_factor(stable::QuadraticCutoffStableFunction, y)
+    Ri_c = stable.critical_richardson_number
+    y_capped = min(y, Ri_c)
+    r = y_capped / Ri_c
+    Fₛ = (1 - r)^2
+    return Fₛ
+end
+
+"""
+    $TYPEDEF
+
+Stability function of [`BulkRichardsonAerodynamics`](@ref) that is piecewise in the sign of the bulk Richardson
+number `Ri`, with independent unstable and stable branches,
+
+```math
+F(Ri, C_{hn}) = F_u(\\min(Ri, 0), C_{hn}) F_s(\\max(Ri, 0)),
+```
+
+so that any unstable form ([`SquareRootUnstableFunction`](@ref), [`LinearUnstableFunction`](@ref)) can be
+combined with any stable form ([`NoStableCorrection`](@ref), [`InverseLinearStableFunction`](@ref),
+[`QuadraticCutoffStableFunction`](@ref)). Evaluating each branch at `min(Ri, 0)` or `max(Ri, 0)` gives
+`Fᵤ = 1` for stable and `Fₛ = 1` for unstable stratification without branching. The defaults follow PALADYN
+([willeitPALADYNV10Comprehensive2016](@cite)): Eq. (28) on the unstable side and no stable correction.
+
+Properties:
+$FIELDS
+
+# References
+* [willeitPALADYNV10Comprehensive2016](@cite) Willeit and Ganopolski, Geoscientific Model Development (2016)
+"""
+@parameterized @kwdef struct PiecewiseStabilityFunction{
+        NF,
+        UF <: AbstractUnstableFunction{NF},
+        SF <: AbstractStableFunction{NF},
+    } <: AbstractStabilityFunction{NF}
+    "Unstable branch of the stability function"
+    @component unstable::UF
+
+    "Stable branch of the stability function"
+    @component stable::SF
+end
+
+function PiecewiseStabilityFunction(
+        ::Type{NF};
+        unstable::AbstractUnstableFunction = SquareRootUnstableFunction(NF),
+        stable::AbstractStableFunction = NoStableCorrection(NF),
+    ) where {NF}
+    return PiecewiseStabilityFunction{NF, typeof(unstable), typeof(stable)}(unstable, stable)
+end
+
+"""
+    $TYPEDSIGNATURES
+
+Stability factor `F = Fᵤ Fₛ` of the [`PiecewiseStabilityFunction`](@ref) for the bulk Richardson number `Ri`
+and the neutral exchange coefficient `Cₕₙ`, from the unstable factor at `x = min(Ri, 0)` and the stable factor
+at `y = max(Ri, 0)`.
+"""
+@inline function stability_factor(stability_function::PiecewiseStabilityFunction, Ri, Cₕₙ)
+    x = min(Ri, zero(Ri))
+    y = max(Ri, zero(Ri))
+    Fᵤ = unstable_factor(stability_function.unstable, x, Cₕₙ)
+    Fₛ = stable_factor(stability_function.stable, y)
+    F = Fᵤ * Fₛ
+    return F
+end

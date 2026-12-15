@@ -113,16 +113,22 @@ variables(atmos::PrescribedAtmosphere{NF}) where {NF} = (
 @inline compute_tendencies!(state, grid, atmos::PrescribedAtmosphere) = nothing
 
 """
-    aerodynamic_resistance(i, j, grid, fields, atmos::PrescribedAtmosphere)
+    $TYPEDSIGNATURES
 
-Compute the aerodynamic resistance (inverse conductance) at grid cell `i, j`.
+Reference height (m) above the surface at which the atmospheric forcings are assumed to apply, i.e. the
+`altitude` of the `atmos`.
 """
-@propagate_inbounds function aerodynamic_resistance(i, j, grid, fields, atmos::PrescribedAtmosphere{NF}) where {NF}
-    let C = drag_coefficient(i, j, grid, fields, atmos.aerodynamics)
-        Vₐ = windspeed(i, j, grid, fields, atmos)
-        rₐ = 1 / (C * Vₐ)
-        return rₐ
-    end
+@inline reference_height(atmos::PrescribedAtmosphere) = atmos.altitude
+
+"""
+    aerodynamic_resistance(i, j, grid, fields, constants::PhysicalConstants, atmos::PrescribedAtmosphere)
+
+Compute the aerodynamic resistance (inverse conductance) at grid cell `i, j` for the aerodynamics
+scheme of the `atmos` (see [`compute_aerodynamic_resistance`](@ref)).
+"""
+@propagate_inbounds function aerodynamic_resistance(i, j, grid, fields, constants::PhysicalConstants, atmos::PrescribedAtmosphere)
+    rₐ = compute_aerodynamic_resistance(i, j, grid, fields, atmos.aerodynamics, constants, atmos)
+    return rₐ
 end
 
 """

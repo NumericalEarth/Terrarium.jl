@@ -86,7 +86,7 @@ variables(evapotranspiration::PALADYNCanopyEvapotranspiration{NF}) where {NF} = 
 
 """ $TYPEDSIGNATURES """
 conductance_variables(::PALADYNCanopyEvapotranspiration) = (
-    # Skin-driven vapor conductances (independent of skin temperature; held fixed during the SEB solve)
+    # Skin-driven vapor conductances (held fixed during the SEB solve)
     auxiliary(:ground_evaporation_conductance, Ground(XY()); units = u"m/s", desc = "Ground evaporation vapor conductance"),
     auxiliary(:canopy_evaporation_conductance, Canopy(XY()); units = u"m/s", desc = "Canopy evaporation vapor conductance"),
     auxiliary(:transpiration_conductance, Canopy(XY()); units = u"m/s", desc = "Transpiration vapor conductance"),
@@ -206,8 +206,8 @@ end
 
 Compute the skin-driven vapor conductances (`ground_evaporation_conductance`,
 `canopy_evaporation_conductance`, and `transpiration_conductance`) at grid cell `i, j` for the
-given scheme `evapotranspiration` and process dependencies. These conductances are independent
-of the skin temperature.
+given scheme `evapotranspiration` and process dependencies. These conductances are held fixed
+during the skin temperature solve.
 """
 @propagate_inbounds function compute_evapotranspiration_conductances(
         i, j, grid, fields,
@@ -223,12 +223,12 @@ of the skin temperature.
     g_stm = fields.canopy_water_conductance[i, j] # stomatal conductance (assumed to be defined by vegetation)
 
     # Compute aerodynamic resistances and resistance factors
-    rₐ = aerodynamic_resistance(i, j, grid, fields, atmos) # aerodynamic resistance
+    rₐ = aerodynamic_resistance(i, j, grid, fields, constants, atmos) # aerodynamic resistance
     rₐ_can = aerodynamic_resistance(i, j, grid, fields, atmos, evapotranspiration, vegetation) # aerodynamic resistance between ground and canopy
     f_can = saturation_canopy_water(i, j, grid, fields, interception)
     β = ground_evaporation_resistance_factor(i, j, grid, fields, evapotranspiration.ground_resistance, soil)
 
-    # Compute skin-driven vapor conductances (independent of skin temperature)
+    # Compute vapor conductances (held fixed during the skin temperature solve)
     g_gnd = ground_evaporation_conductance(evapotranspiration, β, rₐ, rₐ_can)
     g_can = canopy_evaporation_conductance(evapotranspiration, f_can, rₐ)
     g_trp = transpiration_conductance(evapotranspiration, rₐ, g_stm)

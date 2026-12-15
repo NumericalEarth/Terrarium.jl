@@ -228,7 +228,7 @@ humidity_flux
 
 ## Conductance functions
 
-The vapor conductances for each pathway are computed separately and stored as auxiliary fields during the `compute_auxiliary!` pass. These conductances are skin-temperature-independent (held fixed during the surface energy balance solve).
+The vapor conductances for each pathway are computed separately and stored as auxiliary fields during the `compute_auxiliary!` pass. These conductances are held fixed during the surface energy balance solve. They contain the aerodynamic resistance $r_a$ of the aerodynamics scheme of the atmosphere (see [Aerodynamics](@ref)), which with [`BulkRichardsonAerodynamics`](@ref) depends on the skin temperature: the conductances then use the stored skin temperature of the tile from the previous step, while the sensible heat flux uses the candidate skin temperature within the solve.
 
 ### Transpiration conductance
 

@@ -4,8 +4,8 @@
 Variables of the evapotranspiration scheme `evtr` coupled to a snow component. Evapotranspiration belongs
 to the snow-free surface tile, so its flux variables (see [`flux_variables`](@ref)) are replicated in the
 `snow_free` namespace, where they hold the values per unit snow-free area at the snow-free skin temperature.
-The vapor conductances (see [`conductance_variables`](@ref)) do not depend on the snow cover or the skin
-temperature, so they stay at the root only and are read from there by the snow-free tile. The snow-covered
+The vapor conductances (see [`conductance_variables`](@ref)) do not depend on the snow cover and are held fixed
+during the skin temperature solve, so they stay at the root only and are read from there by the snow-free tile. The snow-covered
 tile sublimates instead; its vapor conductance `sublimation_conductance` and its `sublimation` rate per unit
 snow-covered area are declared in the `snow` namespace, the conductance held fixed during the skin
 temperature solve and the rate computed at the snow-covered skin temperature (see
@@ -16,17 +16,15 @@ surface tile aggregation (see [`compute_grid_evapotranspiration!`](@ref)): the f
 per-area `snow => sublimation`.
 """
 function variables(evtr::AbstractEvapotranspiration, ::AbstractSnow)
-    return (
-        variables(evtr)...,
-        namespace(:snow_free, flux_variables(evtr)),
-        namespace(
-            :snow,
-            (
-                # Vapor conductance 1/rₐ of the saturated snow surface (independent of skin temperature; held fixed during the SEB solve)
+    sublimation_vars = (
+                # Vapor conductance 1/rₐ of the saturated snow surface (held fixed during the SEB solve)
                 auxiliary(:sublimation_conductance, Surface(XY()), units = u"m/s", desc = "Vapor conductance of the saturated snow surface"),
                 auxiliary(:sublimation, Surface(XY()), units = u"m/s", desc = "Sublimation rate per unit snow-covered area (SWE)"),
             )
-        ),
+    return (
+        variables(evtr)...,
+        namespace(:snow_free, flux_variables(evtr)),
+        namespace(:snow, sublimation_vars),
     )
 end
 
@@ -34,7 +32,7 @@ end
     conductance_variables(evtr::AbstractEvapotranspiration)
 
 Auxiliary variables of the evapotranspiration scheme `evtr` that hold its vapor conductances. They are
-independent of the skin temperature and are held fixed during the skin temperature solve; with a snow
+held fixed during the skin temperature solve; with a snow
 component they are declared at the root only (see [`variables`](@ref)).
 """
 function conductance_variables end
@@ -117,11 +115,11 @@ tile marker).
     $TYPEDSIGNATURES
 
 Vapor conductance (m/s) of the saturated snow surface at grid cell `i, j`, `g = 1/rₐ` for the aerodynamic
-resistance `rₐ`, i.e. without a surface resistance factor. It is independent of the skin temperature and is
-held fixed during the skin temperature solve, like the conductances of the snow-free tile.
+resistance `rₐ`, i.e. without a surface resistance factor. It is held fixed during the skin temperature solve,
+like the conductances of the snow-free tile.
 """
-@propagate_inbounds function compute_sublimation_conductance(i, j, grid, fields, atmos::AbstractAtmosphere)
-    rₐ = aerodynamic_resistance(i, j, grid, fields, atmos)
+@propagate_inbounds function compute_sublimation_conductance(i, j, grid, fields, constants::PhysicalConstants, atmos::AbstractAtmosphere)
+    rₐ = aerodynamic_resistance(i, j, grid, fields, constants, atmos)
     g = 1 / rₐ
     return g
 end
@@ -132,8 +130,8 @@ end
 Compute and store the vapor conductance of the saturated snow surface (see
 [`compute_sublimation_conductance`](@ref)) in `out.sublimation_conductance`.
 """
-@propagate_inbounds function compute_sublimation_conductance!(out, i, j, grid, fields, atmos::AbstractAtmosphere)
-    out.sublimation_conductance[i, j, end] = compute_sublimation_conductance(i, j, grid, fields, atmos)
+@propagate_inbounds function compute_sublimation_conductance!(out, i, j, grid, fields, constants::PhysicalConstants, atmos::AbstractAtmosphere)
+    out.sublimation_conductance[i, j, end] = compute_sublimation_conductance(i, j, grid, fields, constants, atmos)
     return nothing
 end
 
@@ -144,8 +142,8 @@ Vapor conductance of the snow surface as seen by the surface energy balance: the
 `sublimation_conductance` of the snow-covered tile with a surface `hydrology`, or `1/rₐ` evaluated directly
 without one (see [`compute_sublimation_conductance`](@ref)).
 """
-@propagate_inbounds sublimation_conductance(i, j, grid, fields, ::AbstractSurfaceHydrology, atmos::AbstractAtmosphere) = fields.sublimation_conductance[i, j]
-@propagate_inbounds sublimation_conductance(i, j, grid, fields, ::Nothing, atmos::AbstractAtmosphere) = compute_sublimation_conductance(i, j, grid, fields, atmos)
+@propagate_inbounds sublimation_conductance(i, j, grid, fields, ::AbstractSurfaceHydrology, ::PhysicalConstants, atmos::AbstractAtmosphere) = fields.sublimation_conductance[i, j]
+@propagate_inbounds sublimation_conductance(i, j, grid, fields, ::Nothing, constants::PhysicalConstants, atmos::AbstractAtmosphere) = compute_sublimation_conductance(i, j, grid, fields, constants, atmos)
 
 """
     $TYPEDSIGNATURES
@@ -220,7 +218,7 @@ end
 @kernel inbounds = true function compute_sublimation_kernel!(out, grid, fields, constants::PhysicalConstants, atmos::AbstractAtmosphere)
     i, j = @index(Global, NTuple)
     # First compute the conductance, then the flux from the stored conductance
-    compute_sublimation_conductance!(out, i, j, grid, fields, atmos)
+    compute_sublimation_conductance!(out, i, j, grid, fields, constants, atmos)
     fields = merge(fields, (; sublimation_conductance = out.sublimation_conductance))
     compute_sublimation!(out, i, j, grid, fields, constants, atmos)
 end

@@ -58,7 +58,7 @@ variables(evaporation::BareGroundEvaporation) = (
 
 """ $TYPEDSIGNATURES """
 conductance_variables(::BareGroundEvaporation) = (
-    # Skin-driven vapor conductance β/rₐ (independent of skin temperature; held fixed during the SEB solve)
+    # Skin-driven vapor conductance β/rₐ (held fixed during the SEB solve)
     auxiliary(:ground_evaporation_conductance, Ground(XY()), units = u"m/s", desc = "Ground evaporation vapor conductance"),
 )
 
@@ -133,7 +133,7 @@ end
     $TYPEDSIGNATURES
 
 Compute the skin-driven ground evaporation vapor conductance β/rₐ at grid cell `i, j` for the
-given bare-ground `evaporation` scheme. This conductance is independent of the skin temperature.
+given bare-ground `evaporation` scheme. This conductance is held fixed during the skin temperature solve.
 """
 @propagate_inbounds function compute_evapotranspiration_conductances(
         i, j, grid, fields,
@@ -142,7 +142,7 @@ given bare-ground `evaporation` scheme. This conductance is independent of the s
         atmos::AbstractAtmosphere,
         soil::Optional{AbstractSoil} = nothing
     )
-    rₐ = aerodynamic_resistance(i, j, grid, fields, atmos) # aerodynamic resistance
+    rₐ = aerodynamic_resistance(i, j, grid, fields, constants, atmos) # aerodynamic resistance
     β = ground_evaporation_resistance_factor(i, j, grid, fields, evaporation.ground_resistance, soil)
     g_gnd = ground_evaporation_conductance(evaporation, β, rₐ)
     return g_gnd

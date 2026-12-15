@@ -280,6 +280,56 @@ end
     end
 end
 
+@testset "Implicit skin temperature: BulkRichardsonAerodynamics" begin
+    NF = Float64
+    grid = ColumnGrid(CPU(), NF, ExponentialSpacing(N = 10))
+    solver = Terrarium.default_skin_temperature_solver(NF)
+    skin_temperature = ImplicitSkinTemperature(NF; κₛ = 0.5, solver)
+    seb = SurfaceEnergyBalance(NF; skin_temperature)
+    stable_functions = (
+        "no stable correction" => Terrarium.NoStableCorrection(NF),
+        "inverse linear" => Terrarium.InverseLinearStableFunction(NF; stable_factor = 5.0),
+        "quadratic cutoff" => Terrarium.QuadraticCutoffStableFunction(NF),
+    )
+    # (shortwave down, longwave down, air temperature, ground temperature, wind speed): daytime heating,
+    # a nighttime inversion at moderate wind, and a nighttime inversion at low wind
+    conditions = (
+        "daytime heating" => (800.0, 300.0, 15.0, 13.0, 3.0),
+        "nighttime inversion" => (0.0, 250.0, 5.0, 1.0, 2.0),
+        "low wind inversion" => (0.0, 230.0, 5.0, 1.0, 0.1),
+    )
+    for (stable_name, stable) in stable_functions, (condition_name, condition) in conditions
+        @testset "$stable_name, $condition_name" begin
+            aerodynamics = Terrarium.BulkRichardsonAerodynamics(NF; stability_function = Terrarium.PiecewiseStabilityFunction(NF; stable))
+            atmosphere = Terrarium.PrescribedAtmosphere(NF; aerodynamics)
+            model = SurfaceEnergyModel(grid, surface_energy_balance = seb, atmosphere = atmosphere)
+            state = StateVariables(model)
+            SW, LW, T_air, T_ground, wind = condition
+            results = test_skin_temperature_solve!(
+                state, grid, model;
+                surface_shortwave_down = SW,
+                surface_longwave_down = LW,
+                air_pressure = 101_325,
+                air_temperature = T_air,
+                relative_humidity = 0.7,
+                ground_temperature = T_ground,
+                windspeed = wind,
+            )
+            @test isfinite(results.sensible_heat_flux)
+            # repeated solves under fixed forcing do not oscillate between steps
+            Ts = [state.skin_temperature[1, 1]]
+            for _ in 1:6
+                Terrarium.update_state!(state, model, InputSources(NF))
+                push!(Ts, state.skin_temperature[1, 1])
+            end
+            @test all(isfinite, Ts)
+            ΔTs = diff(Ts)
+            @test abs(ΔTs[end]) < 1.0e-3
+            @test !any(i -> ΔTs[i] * ΔTs[i + 1] < 0 && abs(ΔTs[i]) > 1.0e-3, 1:(length(ΔTs) - 1))
+        end
+    end
+end
+
 @testset "Implicit skin temperature: LandModel stress test" begin
     grid = ColumnGrid(CPU(), Float64, UniformSpacing(Δz = 0.01, N = 100))
     NF = eltype(grid)

@@ -31,7 +31,15 @@ include("thermodynamics/heat_conduction.jl")
 
 # Atmosphere
 
-export ConstantAerodynamics
+# Surface roughness (precedes aerodynamics, which uses it for the neutral exchange coefficient)
+export PrescribedSurfaceRoughness
+include("surface/surface_roughness.jl")
+
+export PiecewiseStabilityFunction, SquareRootUnstableFunction, LinearUnstableFunction
+export NoStableCorrection, InverseLinearStableFunction, QuadraticCutoffStableFunction
+include("atmosphere/stability_functions.jl")
+
+export ConstantAerodynamics, PrescribedAerodynamicResistance, BulkRichardsonAerodynamics
 include("atmosphere/aerodynamics.jl")
 
 export PrescribedAtmosphere, RainSnow, LongShortWaveRadiation, TracerGas, TracerGases, AmbientCO2

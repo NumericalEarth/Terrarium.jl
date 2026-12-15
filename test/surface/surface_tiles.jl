@@ -223,7 +223,7 @@ end
         @test state.sublimation[1, 1, end] ≈ f * E_subl
         # without surface hydrology, the snow-free latent flux is the saturated bare-ground flux
         Tₛ = state.skin_temperature[1, 1]
-        rₐ = Terrarium.aerodynamic_resistance(1, 1, grid, state, atmos)
+        rₐ = Terrarium.aerodynamic_resistance(1, 1, grid, state, constants, atmos)
         Δq = Terrarium.compute_specific_humidity_difference(1, 1, grid, state, atmos, constants, Tₛ)
         @test Terrarium.compute_latent_heat_flux(1, 1, grid, state, tur, skinT, constants, atmos) ≈ L_lv * ρₐ * Δq / rₐ
     end
