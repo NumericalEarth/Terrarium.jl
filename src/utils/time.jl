@@ -10,7 +10,7 @@ convert_dt(::Type{NF}, Δt::Period) where {NF <: Number} = convert(NF, convert_d
 convert_dt(::Type{P}, Δt::NF) where {P <: Period, NF <: Number} = convert(P, Millisecond(round(Int, Δt * NF(1.0e3))))
 convert_dt(::Type{P}, Δt::Period) where {P <: Period} = convert(P, Δt)
 convert_dt(::Type{P}, Δt::Month) where {P <: Period} = convert_dt(P, Second(Dates.value(Δt) * 24 * 3600 * 30))
-convert_dt(::Type{P}, Δt::Year) where {P <: Period} = convert_dt(P, Second(Dates.value(Δt) * 24 * 3600 * 365))
+convert_dt(::Type{P}, Δt::Year) where {P <: Period} = convert_dt(P, Second(Dates.value(Δt) * 24 * 3600 * 365.25))
 
 """
     $SIGNATURES
