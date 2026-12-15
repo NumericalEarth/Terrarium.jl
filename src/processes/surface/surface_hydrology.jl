@@ -50,7 +50,7 @@ variables(hydrology::SurfaceHydrology, snow::Optional{AbstractSnow}) = tuplejoin
 
 Compute the auxiliary variables of the surface hydrology. With a `snow` component, the evapotranspiration is
 launched per surface tile (see the methods of the evapotranspiration `compute_auxiliary!` taking a surface
-tile marker): the snow-free tile stores its conductances at the root and its fluxes in the `snow_free`
+tile marker): the snow-free tile stores the ground evaporation resistance factor at the root and its fluxes in the `snow_free`
 namespace, per unit snow-free area and at the snow-free skin temperature, and the snow-covered tile stores
 its sublimation in the `snow` namespace, per unit snow-covered area and at the snow-covered skin temperature. The grid-cell means
 read by the soil, canopy, and snow processes are formed afterwards by the surface energy balance (see

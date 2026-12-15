@@ -228,7 +228,7 @@ humidity_flux
 
 ## Conductance functions
 
-The vapor conductances for each pathway are computed separately and stored as auxiliary fields during the `compute_auxiliary!` pass. These conductances are held fixed during the surface energy balance solve. They contain the aerodynamic resistance $r_a$ of the aerodynamics scheme of the atmosphere (see [Aerodynamics](@ref)), which with [`BulkRichardsonAerodynamics`](@ref) depends on the skin temperature: the conductances then use the stored skin temperature of the tile from the previous step, while the sensible heat flux uses the candidate skin temperature within the solve.
+The vapor conductances for each pathway are not stored. They are evaluated wherever they are used (see [`compute_evapotranspiration_conductances`](@ref)), from the factors that do not depend on the aerodynamic resistance and from the aerodynamic resistance $r_a$ of the aerodynamics scheme of the atmosphere (see [Aerodynamics](@ref)) at the current skin temperature of the tile. With [`BulkRichardsonAerodynamics`](@ref), $r_a$ depends on the skin temperature, so that within the surface energy balance solve the humidity fluxes and the sensible heat flux use the same $r_a$ at the candidate skin temperature, and the fluxes recomputed after the solve use the solved skin temperature. The factors are the ground evaporation resistance factor $\beta$, the canopy saturation fraction $f_{\text{can}}$, the stomatal conductance $g_w$, and the ground to canopy aerodynamic resistance. Only $\beta$, which requires the soil, is stored as the auxiliary field `ground_evaporation_resistance_factor`, during the `compute_auxiliary!` pass. The other factors are read from the fields of the canopy interception and the vegetation, which the evapotranspiration scheme declares as inputs.
 
 ### Transpiration conductance
 
@@ -277,14 +277,14 @@ compute_auxiliary!(state, grid, ::PALADYNCanopyEvapotranspiration, ::AbstractCan
 ## Snow-covered and snow-free surface tiles
 
 With a snow component, each grid cell is split into a snow-free and a snow-covered surface tile (see [Surface energy balance](@ref surface_energy_balance_docs)).
-Evapotranspiration belongs to the snow-free tile: its fluxes are computed in the `snow_free` namespace, per unit snow-free area and at the snow-free skin temperature $T_s^{sf}$, without any snow-cover scaling, while its conductances, which depend on neither the snow cover nor the skin temperature, stay at the root.
+Evapotranspiration belongs to the snow-free tile: its fluxes are computed in the `snow_free` namespace, per unit snow-free area and at the snow-free skin temperature $T_s^{sf}$, without any snow-cover scaling, while its resistance factor, which depends on neither the snow cover nor the skin temperature, stays at the root.
 The snow-covered tile sublimates instead, as a saturated surface at the snow-covered skin temperature $T_s^{sn}$,
 
 ```math
 E_{\text{subl}} = \frac{\rho_a}{\rho_w} \frac{\Delta q(T_s^{sn})}{r_a},
 ```
 
-at the rate $E_{\text{subl}}$ per unit snow-covered area stored in `snow => sublimation`, where $\Delta q$ is taken over ice for a sub-freezing surface and the vapor conductance $1 / r_a$ is stored in `snow => sublimation_conductance`, held fixed during the skin temperature solve like the conductances of the snow-free tile.
+at the rate $E_{\text{subl}}$ per unit snow-covered area stored in `snow => sublimation`, where $\Delta q$ is taken over ice for a sub-freezing surface and the vapor conductance $1 / r_a$ is evaluated at the skin temperature of the tile like the conductances of the snow-free tile (see [`compute_sublimation_conductance`](@ref)).
 Each evapotranspiration scheme computes the sublimation of the snow-covered tile with its own method, but since the snow surface is saturated and buries the vegetation, the rate is currently the same for both schemes; the tiled surface energy balance recomputes it at the solved skin temperature of the snow-covered tile.
 The root flux fields keep their names and hold the grid-cell means read by the soil, canopy, and snow processes, formed by the surface tile aggregation: the evapotranspiration fluxes as $(1 - f_{\text{snow}})\, E^{sf}$ and the root `sublimation` as $f_{\text{snow}}\, E_{\text{subl}}$.
 The latent heat flux of each tile is that of its own water flux, $LE^{sf} = \rho_w L_{lv} E^{sf}$ and $LE^{sn} = \rho_w L_{sg} E_{\text{subl}}$, and the grid-cell latent heat flux is their area-weighted mean,
@@ -295,7 +295,7 @@ The evapotranspiration of each tile per unit tile area can be diagnosed with `di
 
 ```@docs; canonical = false
 variables(evtr::AbstractEvapotranspiration, ::AbstractSnow)
-conductance_variables
+resistance_factor_variables
 flux_variables
 auxiliary_fields(state, tile::SnowFree, evtr::AbstractEvapotranspiration)
 auxiliary_fields(state, tile::SnowCovered, ::AbstractEvapotranspiration)
@@ -334,7 +334,8 @@ compute_surface_humidity_fluxes
 ```
 
 ```@docs; canonical = false
-compute_evapotranspiration_conductances!
+compute_evapotranspiration_conductances
+compute_ground_evaporation_resistance_factor!
 ```
 
 ```@docs; canonical = false
@@ -343,8 +344,6 @@ compute_evapotranspiration_fluxes!
 
 ```@docs; canonical = false
 compute_sublimation_conductance
-compute_sublimation_conductance!
-sublimation_conductance
 compute_sublimation_flux
 compute_sublimation!
 ```

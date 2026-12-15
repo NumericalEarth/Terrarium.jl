@@ -151,8 +151,8 @@ Retrieves a single `NamedTuple` of `Field`s for evaluating kernel functions on t
 (see [`SnowFree`](@ref) and [`SnowCovered`](@ref)). Kernel functions read tile variables by name (e.g.
 `fields.skin_temperature` or `fields.albedo`), so a tile launch needs a single `fields` tuple in which
 those names resolve to the fields of the tile namespace `nameof(tile)`, while shared
-quantities (the atmospheric forcing, `ground_temperature`, the snow state, or the evapotranspiration
-conductances) still resolve to the root. This lets the unchanged kernel functions be evaluated per tile.
+quantities (the atmospheric forcing, `ground_temperature`, the snow state, or the ground evaporation
+resistance factor) still resolve to the root. This lets the unchanged kernel functions be evaluated per tile.
 
 The returned tuple holds the non-tendency fields of `components` from the root of `state` (except those
 named in `except`), merged with the auxiliary fields of the tile namespace (tiles declare no prognostic
@@ -328,8 +328,8 @@ evapotranspiration_out(state, hydrology::AbstractSurfaceHydrology) = merge(
     $TYPEDSIGNATURES
 
 Output fields of the snow-covered `tile` that belong to the surface `hydrology`: those of its
-evapotranspiration scheme on the tile, i.e. the per-area sublimation and its conductance (see the method
-for an [`AbstractEvapotranspiration`](@ref)), or none without surface hydrology.
+evapotranspiration scheme on the tile, i.e. the per-area sublimation (see the method for an
+[`AbstractEvapotranspiration`](@ref)), or none without surface hydrology.
 """
 @inline auxiliary_fields(state, tile::SnowCovered, hydrology::AbstractSurfaceHydrology) =
     auxiliary_fields(state, tile, get_evapotranspiration(hydrology))
@@ -722,8 +722,9 @@ end
         # Recompute the evapotranspiration component fluxes from the final skin temperature; with snow, these
         # are the fields of the snow-free tile, per unit snow-free area
         evtr = get_evapotranspiration(hydrology)
+        interception = get_canopy_interception(hydrology)
         out_evtr = auxiliary_fields(fields, evtr)
-        compute_evapotranspiration_fluxes!(out_evtr, i, j, grid, fields, evtr, constants, atmos)
+        compute_evapotranspiration_fluxes!(out_evtr, i, j, grid, fields, evtr, interception, constants, atmos)
     end
     # Recompute the fluxes from the final skin temperature
     compute_surface_energy_fluxes!(out, i, j, grid, fields, tile, seb, constants, atmos, hydrology, snow)

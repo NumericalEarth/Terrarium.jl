@@ -1,6 +1,6 @@
 # Prescribed and stability-dependent aerodynamic resistance following PALADYN
 
-> Status: **in progress**. Phase 1 and Revisions 1 and 2 implemented in the working tree (uncommitted).
+> Status: **in progress**. Phase 1 and Revisions 1–3 committed (21891bd3b); Revision 4 (vapor conductances implicit in the skin temperature) being implemented.
 
 Date of initial draft: 2026-12-14
 
@@ -611,3 +611,37 @@ None at this time.
 - `aerodynamic_resistance(i, j, grid, fields, atmos, constants)` becomes `aerodynamic_resistance(i, j, grid, fields, constants, atmos)`, matching `drag_coefficient`, `compute_aerodynamic_resistance`, and the sublimation conductance functions, which already take `constants` before `atmos`.
 - Code changes: the definition and docstring in `src/processes/atmosphere/prescribed_atmosphere.jl`; the callers in `turbulent_fluxes.jl` (two), `bare_ground_evaporation.jl`, `canopy_evapotranspiration.jl`, and `evapotranspiration_base.jl`; `test/surface/surface_tiles.jl:226`; `test/atmosphere/aerodynamics.jl:33`; and the `@docs` entry in `docs/src/processes/atmosphere/aerodynamics.md`.
 - The ground–canopy method `aerodynamic_resistance(i, j, grid, fields, atmos, evapotranspiration, vegetation)` takes no `constants` and is unchanged.
+
+### Revision 4 (2026-12-15, Claude Opus 5.5)
+
+> Ok now regarding the conductances: isn't this a problem that we are holding them constant during the skin temperature solve?
+
+> Commit the current changes, then record option B as revision 3 and implement it.
+
+Recorded as Revision 4 because Revision 3 (argument order) already exists.
+Replaces the decision of section 5 "implicit in the sensible heat flux, lagged in the vapor conductances": the vapor conductances become implicit in the skin temperature as well.
+
+Problem: with `BulkRichardsonAerodynamics`, the stored vapor conductances contain $1/r_a$ evaluated at the skin temperature of the previous step, so within a step $H$ uses $C_h(T_s^{n+1})$ and $LE$ uses $C_h(T_s^n)$, and the stability feedback on $LE$ is explicit (possible step-to-step oscillation where $LE$ dominates). Energy and water stay consistent with each other because both use the same stored conductances.
+
+Design:
+- The vapor conductances are no longer stored; they are computed lazily wherever they are used, from the factors that do not depend on $r_a$ and from $r_a$ evaluated at the current skin temperature of the tile:
+  - bare ground: $g_{gnd} = \beta / r_a$;
+  - canopy: $g_{gnd} = \beta / (r_a + r_{a,can})$, $g_{can} = f_{can} / r_a$, $g_{trp} = g_{stm} / (1 + g_{stm} r_a)$;
+  - snow (sublimation): $g = 1 / r_a$.
+- Factors and where they come from:
+  - $f_{can}$: `saturation_canopy_water(i, j, grid, fields, interception)` (already a field of `PALADYNCanopyInterception`; zero for `NoCanopyInterception`);
+  - $g_{stm}$: the field `canopy_water_conductance` (vegetation);
+  - $r_{a,can}$: the ground–canopy `aerodynamic_resistance(i, j, grid, fields, atmos, evapotranspiration, vegetation)`, computed lazily from leaf and stem area index and wind speed;
+  - $\beta$: `ground_evaporation_resistance_factor`, which needs the soil process and its fields; since the surface energy balance does not have the soil process, $\beta$ is the one stored auxiliary, `ground_evaporation_resistance_factor` (dimensionless), computed in the surface hydrology step as before.
+- State variables: `ground_evaporation_conductance`, `canopy_evaporation_conductance`, `transpiration_conductance`, and `sublimation_conductance` are removed; `ground_evaporation_resistance_factor` is added (at the root, as the conductances were). Net change: one stored variable instead of up to four.
+- The fields that the lazy conductances need (`saturation_canopy_water`, `canopy_water_conductance`, `leaf_area_index`, `stem_area_index`, `ground_evaporation_resistance_factor`) must be reachable from the `fields` of the skin temperature solve of the snow-free tile, e.g. as `input` declarations of the evapotranspiration scheme, like `skin_temperature` (`canopy_evapotranspiration.jl:83`). The interception scheme reaches the flux functions through the surface hydrology (`get_evapotranspiration` analogue), and the vegetation marker is only needed for the dispatch of the ground–canopy resistance.
+- The evapotranspiration fluxes for the water balance are computed after the solve with the same functions at the solved skin temperature, so water and energy remain consistent.
+- The finite-difference Newton derivative of the residual includes $\partial g/\partial T_s$ automatically.
+- Docstrings that say the conductances are held fixed during the solve, or are independent of the skin temperature, are reworded (including `evapotranspiration_base.jl:1-16`, `:32-36`, `:117-119`, `:141-143`, and the corresponding passages in `canopy_evapotranspiration.jl` and `bare_ground_evaporation.jl`, the snow tile docstrings, and `docs/src/processes/surface_hydrology/evapotranspiration.md`).
+- With `ConstantAerodynamics` and `PrescribedAerodynamicResistance`, $r_a$ does not depend on $T_s$, so results are unchanged up to floating-point reordering.
+
+Testing:
+- Existing tests that read the removed conductance variables are updated to compute the conductances from the factors (e.g. `test/surface/surface_tiles.jl`).
+- New test: with `BulkRichardsonAerodynamics`, the conductances used in the latent heat flux at the solved skin temperature equal those recomputed from the stored factors and $r_a(T_s^{n+1})$, i.e. $H$ and $LE$ use the same $r_a$ (replaces the planned $H$/$LE$ inconsistency measurement of section 5).
+- The oscillation test of section 5 also checks $LE$.
+- Affected test files: aerodynamics, surface tiles, skin temperature, the evapotranspiration and canopy tests, the full suite, and, since `test/differentiability/aerodynamics_diff.jl` uses the land model with these schemes, the Enzyme aerodynamics test.

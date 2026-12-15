@@ -340,7 +340,13 @@ end
     timestep!(integrator, 600.0)
     compute_auxiliary!(state, model)
     # the sublimation conductance of the snow tile and the ground evaporation conductance use the prescribed resistance
-    @test state.snow.sublimation_conductance[1, 1] ≈ 1 / 150.0
-    @test 0 < state.ground_evaporation_conductance[1, 1] <= 1 / 150.0
+    constants = model.constants
+    evtr = Terrarium.get_evapotranspiration(model.surface_hydrology)
+    g_subl = Terrarium.compute_sublimation_conductance(1, 1, grid, state, constants, atmosphere)
+    g_gnd = Terrarium.compute_evapotranspiration_conductances(1, 1, grid, state, evtr, constants, atmosphere)
+    β = state.ground_evaporation_resistance_factor[1, 1]
+    @test g_subl ≈ 1 / 150.0
+    @test 0 < β <= 1
+    @test g_gnd ≈ β / 150.0
     @test isfinite(state.sensible_heat_flux[1, 1])
 end

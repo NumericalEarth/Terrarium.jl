@@ -69,7 +69,12 @@ Return a `KernelFunctionOperation` that computes the kinematic surface humidity 
 over all grid cells (see the method taking the model components).
 """
 diagnose_surface_humidity_flux(state, model::LandModel) =
-    diagnose_surface_humidity_flux(state, model.grid, get_evapotranspiration(model.surface_hydrology), model.constants, model.atmosphere)
+    diagnose_surface_humidity_flux(
+        state, model.grid,
+        get_evapotranspiration(model.surface_hydrology),
+        get_canopy_interception(model.surface_hydrology),
+        model.constants, model.atmosphere
+    )
 
 """
     $TYPEDSIGNATURES
@@ -80,10 +85,11 @@ Return a `KernelFunctionOperation` that computes the kinematic surface humidity 
 function diagnose_surface_humidity_flux(
         state, grid,
         evapotranspiration::AbstractEvapotranspiration,
+        interception::AbstractCanopyInterception,
         constants::PhysicalConstants,
         atmos::AbstractAtmosphere
     )
-    return kernel_operation2D(compute_surface_humidity_flux, state, grid, evapotranspiration, constants, atmos)
+    return kernel_operation2D(compute_surface_humidity_flux, state, grid, evapotranspiration, interception, constants, atmos)
 end
 
 """

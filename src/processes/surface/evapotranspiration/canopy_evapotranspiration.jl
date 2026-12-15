@@ -75,21 +75,23 @@ end
 # Top-level interface methods
 
 variables(evapotranspiration::PALADYNCanopyEvapotranspiration{NF}) where {NF} = (
-    conductance_variables(evapotranspiration)...,
+    resistance_factor_variables(evapotranspiration)...,
     # Partitioned humidity fluxes (skin-driven terms refreshed from the converged skin temperature by the finalize pass)
     auxiliary(:evaporation_canopy, Canopy(XY()); desc = "Canopy evaporation flux in meters liquid water height", units = u"m/s"),
     auxiliary(:evaporation_ground, Ground(XY()), units = u"m/s", desc = "Ground evaporation flux in meters liquid water height"),
     auxiliary(:transpiration, Canopy(XY()), units = u"m/s", desc = "Transpiration evaporation flux in meters liquid water height"),
     input(:skin_temperature, Surface(XY()); units = u"°C", desc = "Skin temperature"),
     input(:ground_temperature, Ground(Top(z = Center())); default = NF(1), units = u"°C", desc = "Ground surface temperature"),
+    # Factors of the vapor conductances, evaluated with the aerodynamic resistance at the skin temperature
+    input(:canopy_water_conductance, Canopy(XY()); units = u"m/s", desc = "Canopy conductance for water vapor"),
+    input(:leaf_area_index, Canopy(XY()); units = u"m^2/m^2", desc = "Leaf Area Index"),
+    input(:stem_area_index, Canopy(XY()); units = u"m^2/m^2", desc = "Stem Area Index"),
 )
 
 """ $TYPEDSIGNATURES """
-conductance_variables(::PALADYNCanopyEvapotranspiration) = (
-    # Skin-driven vapor conductances (held fixed during the SEB solve)
-    auxiliary(:ground_evaporation_conductance, Ground(XY()); units = u"m/s", desc = "Ground evaporation vapor conductance"),
-    auxiliary(:canopy_evaporation_conductance, Canopy(XY()); units = u"m/s", desc = "Canopy evaporation vapor conductance"),
-    auxiliary(:transpiration_conductance, Canopy(XY()); units = u"m/s", desc = "Transpiration vapor conductance"),
+resistance_factor_variables(::PALADYNCanopyEvapotranspiration) = (
+    # Ground evaporation resistance factor β, the only vapor conductance factor that depends on the soil
+    auxiliary(:ground_evaporation_resistance_factor, Ground(XY()); desc = "Ground evaporation resistance factor"),
 )
 
 """
@@ -117,16 +119,17 @@ end
 """
     $TYPEDSIGNATURES
 
-Compute the kinematic surface humidity flux [m/s] from the current skin temperature and conductances in `fields`.
+Compute the kinematic surface humidity flux [m/s] from the current skin temperature in `fields`, with the
+vapor conductances evaluated at that skin temperature (see [`compute_evapotranspiration_conductances`](@ref)).
 """
 @propagate_inbounds function compute_surface_humidity_flux(
         i, j, grid, fields,
         evtr::PALADYNCanopyEvapotranspiration,
+        interception::AbstractCanopyInterception,
         constants::PhysicalConstants,
-        atmos::AbstractAtmosphere,
-        args...
+        atmos::AbstractAtmosphere
     )
-    Qh_gnd, Qh_trp, Qh_can = compute_surface_humidity_fluxes(i, j, grid, fields, evtr, constants, atmos, args...)
+    Qh_gnd, Qh_trp, Qh_can = compute_surface_humidity_fluxes(i, j, grid, fields, evtr, interception, constants, atmos)
     Qh = Qh_gnd + Qh_trp + Qh_can
     return Qh
 end
@@ -151,9 +154,9 @@ end
 """
     $TYPEDSIGNATURES
 
-Compute the canopy evapotranspiration on the snow-free surface `tile`: the conductances and fluxes are
-stored in the namespace of the tile (see [`auxiliary_fields`](@ref)), per unit snow-free area, and evaluated
-at the skin temperature of the tile (see [`get_fields`](@ref)). The snow-covered tile sublimates instead (see
+Compute the canopy evapotranspiration on the snow-free surface `tile`: the ground evaporation resistance
+factor is stored at the root and the fluxes in the namespace of the tile (see [`auxiliary_fields`](@ref)),
+per unit snow-free area, and evaluated at the skin temperature of the tile (see [`get_fields`](@ref)). The snow-covered tile sublimates instead (see
 [`compute_sublimation!`](@ref)).
 """
 function compute_auxiliary!(
@@ -175,11 +178,10 @@ end
 """
     $TYPEDSIGNATURES
 
-Compute the sublimation of the snow-covered surface `tile` for the canopy evapotranspiration scheme: the vapor
-conductance `sublimation_conductance` and the `sublimation` rate per unit snow-covered area are stored in the
-`snow` namespace (see [`auxiliary_fields`](@ref), [`compute_sublimation_conductance!`](@ref), and
-[`compute_sublimation!`](@ref)), the rate evaluated at the skin temperature of the tile (see
-[`get_fields`](@ref)). Snow is assumed to bury the vegetation and the snow surface is saturated, so the
+Compute the sublimation of the snow-covered surface `tile` for the canopy evapotranspiration scheme: the
+`sublimation` rate per unit snow-covered area is stored in the `snow` namespace (see
+[`auxiliary_fields`](@ref) and [`compute_sublimation!`](@ref)), evaluated at the skin temperature of the tile
+(see [`get_fields`](@ref)). Snow is assumed to bury the vegetation and the snow surface is saturated, so the
 sublimation does not (yet) depend on the canopy, the `soil`, or the `vegetation`; the tiled surface energy
 balance recomputes the rate at the solved skin temperature of the tile.
 """
@@ -204,31 +206,32 @@ end
 """
     $TYPEDSIGNATURES
 
-Compute the skin-driven vapor conductances (`ground_evaporation_conductance`,
-`canopy_evaporation_conductance`, and `transpiration_conductance`) at grid cell `i, j` for the
-given scheme `evapotranspiration` and process dependencies. These conductances are held fixed
-during the skin temperature solve.
+Compute the vapor conductances `g_gnd`, `g_trp`, and `g_can` (ground evaporation, transpiration, and canopy
+evaporation) at grid cell `i, j` for the given scheme `evapotranspiration`, from the factors in `fields` and
+the aerodynamic resistances at the skin temperature in `fields`. The conductances are not stored: they depend
+on the skin temperature through the aerodynamic resistance `rₐ` and are therefore evaluated wherever they are
+used, so that the humidity fluxes see the same `rₐ` as the sensible heat flux within the skin temperature
+solve. The factors are the ground evaporation resistance factor `β` (stored, since it depends on the soil), the
+canopy saturation fraction `f_can` (see [`saturation_canopy_water`](@ref)), the canopy conductance
+`g_stm` for water vapor, and the aerodynamic resistance `rₐ_can` between the ground and canopy.
 """
 @propagate_inbounds function compute_evapotranspiration_conductances(
         i, j, grid, fields,
         evapotranspiration::PALADYNCanopyEvapotranspiration,
         interception::AbstractCanopyInterception,
         constants::PhysicalConstants,
-        atmos::AbstractAtmosphere,
-        soil::AbstractSoil,
-        vegetation::AbstractVegetation,
-        args...
+        atmos::AbstractAtmosphere
     )
-    # Get inputs
-    g_stm = fields.canopy_water_conductance[i, j] # stomatal conductance (assumed to be defined by vegetation)
-
-    # Compute aerodynamic resistances and resistance factors
-    rₐ = aerodynamic_resistance(i, j, grid, fields, constants, atmos) # aerodynamic resistance
-    rₐ_can = aerodynamic_resistance(i, j, grid, fields, atmos, evapotranspiration, vegetation) # aerodynamic resistance between ground and canopy
+    # Factors that do not depend on the aerodynamic resistance at the skin temperature
+    β = fields.ground_evaporation_resistance_factor[i, j, 1]
+    g_stm = fields.canopy_water_conductance[i, j, 1] # stomatal conductance (assumed to be defined by vegetation)
     f_can = saturation_canopy_water(i, j, grid, fields, interception)
-    β = ground_evaporation_resistance_factor(i, j, grid, fields, evapotranspiration.ground_resistance, soil)
+    rₐ_can = aerodynamic_resistance(i, j, grid, fields, atmos, evapotranspiration) # aerodynamic resistance between ground and canopy
 
-    # Compute vapor conductances (held fixed during the skin temperature solve)
+    # Aerodynamic resistance at the skin temperature in `fields`
+    rₐ = aerodynamic_resistance(i, j, grid, fields, constants, atmos)
+
+    # Vapor conductances at the skin temperature in `fields`
     g_gnd = ground_evaporation_conductance(evapotranspiration, β, rₐ, rₐ_can)
     g_can = canopy_evaporation_conductance(evapotranspiration, f_can, rₐ)
     g_trp = transpiration_conductance(evapotranspiration, rₐ, g_stm)
@@ -238,47 +241,40 @@ end
 """
     $TYPEDSIGNATURES
 
-Compute and store the skin-driven vapor conductances on `grid` for the given scheme
-`evapotranspiration` and process dependencies.
+Compute and store the ground evaporation resistance factor `β` at grid cell `i, j` in
+`out.ground_evaporation_resistance_factor`. It is the only quantity of the vapor conductances that needs
+the `soil` and is therefore not available in the skin temperature solve.
 """
-@propagate_inbounds function compute_evapotranspiration_conductances!(
+@propagate_inbounds function compute_ground_evaporation_resistance_factor!(
         out, i, j, grid, fields,
         evapotranspiration::PALADYNCanopyEvapotranspiration,
-        interception::AbstractCanopyInterception,
-        constants::PhysicalConstants,
-        atmos::AbstractAtmosphere,
-        soil::AbstractSoil,
-        vegetation::AbstractVegetation,
-        args...
+        soil::AbstractSoil
     )
-    # Compute conductances
-    g_gnd, g_trp, g_can = compute_evapotranspiration_conductances(i, j, grid, fields, evapotranspiration, interception, constants, atmos, soil, vegetation, args...)
-
-    # Store skin-driven vapor conductances in corresponding output Fields
-    out.ground_evaporation_conductance[i, j, end] = g_gnd
-    out.canopy_evaporation_conductance[i, j, end] = g_can
-    out.transpiration_conductance[i, j, end] = g_trp
+    β = ground_evaporation_resistance_factor(i, j, grid, fields, evapotranspiration.ground_resistance, soil)
+    out.ground_evaporation_resistance_factor[i, j, end] = β
     return out
 end
 
 """
     $TYPEDEF
 
-Compute unscaled `transpiration`, `evaporation_ground`, and `evaporation_canopy` fluxes on `grid`.
-Following the implementation of PALADYN, `Qh_can` is clamped to be strictly positive (no canopy dew formation).
+Compute unscaled `transpiration`, `evaporation_ground`, and `evaporation_canopy` fluxes on `grid` at the
+skin temperature in `fields`, with conductances evaluated at that skin temperature (see
+[`compute_evapotranspiration_conductances`](@ref)). Following the implementation of PALADYN, `Qh_can` is clamped to be strictly positive (no canopy dew formation).
 """
 @propagate_inbounds function compute_surface_humidity_fluxes(
         i, j, grid, fields,
         evapotranspiration::PALADYNCanopyEvapotranspiration{NF},
+        interception::AbstractCanopyInterception,
         constants::PhysicalConstants,
         atmos::AbstractAtmosphere
     ) where {NF}
     # Get inputs
     Ts = fields.skin_temperature[i, j] # skin temperature (top of canopy)
     Tg = fields.ground_temperature[i, j] # ground temperature (top snow/soil layer)
-    g_gnd = fields.ground_evaporation_conductance[i, j] # ground evaporation conductance
-    g_can = fields.canopy_evaporation_conductance[i, j] # canopy evaporation conductance
-    g_trp = fields.transpiration_conductance[i, j] # canopy transpiration conductance
+
+    # Vapor conductances at the skin temperature
+    g_gnd, g_trp, g_can = compute_evapotranspiration_conductances(i, j, grid, fields, evapotranspiration, interception, constants, atmos)
 
     # Compute specific humidity differences
     Δqs = compute_specific_humidity_difference(i, j, grid, fields, atmos, constants, Ts) # humidity difference between canopy and atmosphere
@@ -296,7 +292,7 @@ end
     $TYPEDSIGNATURES
 
 Compute `transpiration`, `evaporation_ground`, and `evaporation_canopy` fluxes on `grid`
-for the given scheme `evapotranspiration` and process dependencies. The fluxes are per unit area of the
+for the given scheme `evapotranspiration` and process dependencies, at the skin temperature in `fields`. The fluxes are per unit area of the
 surface they are evaluated on (the grid cell without snow, or the snow-free tile with snow); with snow,
 the grid-cell means `(1 − f_snow)·E` are formed by the surface tile aggregation (see
 [`compute_grid_evapotranspiration!`](@ref)).
@@ -304,12 +300,12 @@ the grid-cell means `(1 − f_snow)·E` are formed by the surface tile aggregati
 @propagate_inbounds function compute_evapotranspiration_fluxes!(
         out, i, j, grid, fields,
         evapotranspiration::PALADYNCanopyEvapotranspiration{NF},
+        interception::AbstractCanopyInterception,
         constants::PhysicalConstants,
-        atmos::AbstractAtmosphere,
-        args...
+        atmos::AbstractAtmosphere
     ) where {NF}
     # Compute humidity fluxes
-    Qh_gnd, Qh_trp, Qh_can = compute_surface_humidity_fluxes(i, j, grid, fields, evapotranspiration, constants, atmos)
+    Qh_gnd, Qh_trp, Qh_can = compute_surface_humidity_fluxes(i, j, grid, fields, evapotranspiration, interception, constants, atmos)
 
     # Get air/water densities
     ρ_a = air_density(i, j, grid, fields, atmos, constants)
@@ -326,13 +322,14 @@ end
 """
     $TYPEDSIGNATURES
 
-Compute the aerodynamic resistance between the ground and canopy as a function of LAI and SAI.
+Compute the aerodynamic resistance between the ground and canopy as a function of LAI and SAI. The leaf and
+stem area index are inputs of `evapotranspiration` (see [`variables`](@ref)), so this resistance does not need
+the vegetation process.
 """
 @propagate_inbounds function aerodynamic_resistance(
         i, j, grid, fields,
         atmos::AbstractAtmosphere,
-        evapotranspiration::PALADYNCanopyEvapotranspiration{NF},
-        ::AbstractVegetation # included just to make explicit the dependence on vegetation fields
+        evapotranspiration::PALADYNCanopyEvapotranspiration{NF}
     ) where {NF}
     @inbounds let
         LAI = max(fields.leaf_area_index[i, j], zero(NF))
@@ -377,15 +374,10 @@ end
         args...
     )
     i, j = @index(Global, NTuple)
-    # First compute conductances
-    compute_evapotranspiration_conductances!(out, i, j, grid, fields, evapotranspiration, interception, constants, atmos, soil, vegetation, args...)
-    # TODO: Annoyingly, we need to explicitly add these to `fields`; need a better solution to this problem
-    conductances = (
-        ground_evaporation_conductance = out.ground_evaporation_conductance,
-        transpiration_conductance = out.transpiration_conductance,
-        canopy_evaporation_conductance = out.canopy_evaporation_conductance,
-    )
-    fields = merge(fields, conductances)
-    # Compute ET fluxes from stored conductances
-    compute_evapotranspiration_fluxes!(out, i, j, grid, fields, evapotranspiration, constants, atmos)
+    # First compute the ground evaporation resistance factor, which needs the soil
+    compute_ground_evaporation_resistance_factor!(out, i, j, grid, fields, evapotranspiration, soil)
+    # TODO: Annoyingly, we need to explicitly add this to `fields`; need a better solution to this problem
+    fields = merge(fields, (; ground_evaporation_resistance_factor = out.ground_evaporation_resistance_factor))
+    # Compute ET fluxes with the conductances evaluated at the skin temperature
+    compute_evapotranspiration_fluxes!(out, i, j, grid, fields, evapotranspiration, interception, constants, atmos)
 end

@@ -64,11 +64,14 @@ end
         fields = Terrarium.get_fields(state, Terrarium.tuplejoin(Terrarium.variables(seb, snow), Terrarium.variables(hydrology, snow)))
         @test :skin_temperature ∈ keys(fields.snow_free)
         @test :evaporation_ground ∈ keys(fields.snow_free)
+        @test :ground_evaporation_resistance_factor ∉ keys(fields.snow_free)
+        @test :ground_evaporation_resistance_factor ∈ keys(fields)
+        # the vapor conductances are not stored
+        @test :ground_evaporation_conductance ∉ keys(fields)
         @test :ground_evaporation_conductance ∉ keys(fields.snow_free)
-        @test :ground_evaporation_conductance ∈ keys(fields)
         @test :skin_temperature ∈ keys(fields.snow)
         @test :sublimation ∈ keys(fields.snow)
-        @test :sublimation_conductance ∈ keys(fields.snow)
+        @test :sublimation_conductance ∉ keys(fields.snow)
         @test fields.snow.sublimation === state.snow.sublimation
         @test !hasproperty(state, :snow_melt_energy_flux)
         @test hasproperty(state.snow, :snow_melt_energy_flux)
@@ -117,7 +120,7 @@ end
         tile_namespaces = filter(var -> isa(var, Namespace) && varname(var) ∈ (:snow, :snow_free), Terrarium.variables(model))
         @test map(varname, tile_namespaces) == (:snow_free, :snow)
         @test map(varname, Terrarium.variables(tile_namespaces[1])) == evtr_names
-        @test map(varname, Terrarium.variables(tile_namespaces[2])) == (:sublimation_conductance, :sublimation)
+        @test map(varname, Terrarium.variables(tile_namespaces[2])) == (:sublimation,)
         # The snow-free tile evaporates at the prescribed grid-cell skin temperature per unit snow-free area, and
         # the root ground evaporation is its grid-cell mean
         integrator = initialize(model; initializers)
@@ -132,9 +135,9 @@ end
         E_sf = state.snow_free.evaporation_ground[1, 1, end]
         @test E_sf > 0
         @test state.evaporation_ground[1, 1, end] ≈ (1 - f) * E_sf
-        # the conductances stay at the root
-        @test !hasproperty(state.snow_free, :ground_evaporation_conductance)
-        @test state.ground_evaporation_conductance[1, 1, end] > 0
+        # the ground evaporation resistance factor stays at the root
+        @test !hasproperty(state.snow_free, :ground_evaporation_resistance_factor)
+        @test state.ground_evaporation_resistance_factor[1, 1, end] > 0
     end
 end
 
@@ -205,7 +208,8 @@ end
         L_sg = constants.thermodynamics.latent_heat_sublimation
         ρ_w = constants.material.density_water
         evtr = Terrarium.get_evapotranspiration(hydrology)
-        Q_h = Terrarium.compute_surface_humidity_flux(1, 1, grid, fields_sf, evtr, constants, atmos)
+        interception = Terrarium.get_canopy_interception(hydrology)
+        Q_h = Terrarium.compute_surface_humidity_flux(1, 1, grid, fields_sf, evtr, interception, constants, atmos)
         LE_sf = Terrarium.compute_latent_heat_flux(1, 1, grid, fields_sf, SnowFree(), tur, skinT, constants, atmos, hydrology, snow)
         LE_sn = Terrarium.compute_latent_heat_flux(1, 1, grid, fields_sn, SnowCovered(), tur, skinT, constants, atmos, hydrology, snow)
         # snow-free tile: evapotranspiration latent flux at its own skin temperature, unweighted

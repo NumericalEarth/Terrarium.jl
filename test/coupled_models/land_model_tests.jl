@@ -236,7 +236,10 @@ end
     constants = land.constants
     f = Array(interior(integrator.state.snow_cover_fraction))
     E = Array(interior(integrator.state.evaporation_ground))
-    g = Array(interior(integrator.state.ground_evaporation_conductance))
+    β = Array(interior(integrator.state.ground_evaporation_resistance_factor))
+    # the ground evaporation conductance β/rₐ, with the (skin temperature independent) constant aerodynamic resistance
+    rₐ = Terrarium.aerodynamic_resistance(1, 1, grid, integrator.state, land.constants, land.atmosphere)
+    g = β ./ rₐ
     # With snow, ground evaporation belongs to the snow-free surface tile and is evaluated at its own skin
     # temperature (the grid-cell `skin_temperature` is the radiative temperature of both tiles)
     Ts = Array(interior(integrator.state.snow_free.skin_temperature))

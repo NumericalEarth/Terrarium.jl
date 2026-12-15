@@ -202,7 +202,7 @@ end
             @test !any(var -> isa(var, Terrarium.InputVariable), Terrarium.variables(ns))
         end
         @test map(Terrarium.varname, Terrarium.variables(namespaces[1])) == map(Terrarium.varname, Terrarium.flux_variables(evtr))
-        @test map(Terrarium.varname, Terrarium.variables(namespaces[2])) == (:sublimation_conductance, :sublimation)
+        @test map(Terrarium.varname, Terrarium.variables(namespaces[2])) == (:sublimation,)
     end
 end
 
