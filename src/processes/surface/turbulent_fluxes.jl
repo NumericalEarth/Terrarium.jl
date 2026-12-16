@@ -153,7 +153,7 @@ Compute the sensible heat flux at `i, j` based on the current skin temperature a
         constants::PhysicalConstants,
         atmos::AbstractAtmosphere
     )
-    rₐ = aerodynamic_resistance(i, j, grid, fields, atmos) # aerodynamic resistance
+    rₐ = aerodynamic_resistance(i, j, grid, fields, constants, atmos) # aerodynamic resistance
     Tₛ = skin_temperature(i, j, grid, fields, skinT) # skin temperature
     Tₐ = air_temperature(i, j, grid, fields, atmos) # air temperature
     pₐ = air_pressure(i, j, grid, fields, atmos)
@@ -172,7 +172,8 @@ end
 
 Compute the latent heat flux at `i, j` of the snow-free tile based on the current skin temperature and
 atmospheric conditions. When a surface hydrology scheme is provided, uses the humidity flux of its
-evapotranspiration scheme; otherwise uses bare ground evaporation from a saturated surface. In both
+evapotranspiration scheme, with its vapor conductances evaluated at the current skin temperature (so that the
+sensible and latent heat fluxes use the same aerodynamic resistance); otherwise uses bare ground evaporation from a saturated surface. In both
 cases the latent heat of vaporization `L_lv` applies: `LE = L_lv·ρₐ·Q_h`.
 
 This is the method for the snow-free tile ([`SnowFree`](@ref)), which is also the whole grid cell in
@@ -191,13 +192,14 @@ configurations without snow; it is not weighted by a snow-covered area fraction,
     Q_h = if isnothing(surface_hydrology)
         # Direct calculation of evaporative flux without ET coupling
         Tₛ = skin_temperature(i, j, grid, fields, skinT)
-        rₐ = aerodynamic_resistance(i, j, grid, fields, atmos) # aerodynamic resistance
+        rₐ = aerodynamic_resistance(i, j, grid, fields, constants, atmos) # aerodynamic resistance
         Δq = compute_specific_humidity_difference(i, j, grid, fields, atmos, constants, Tₛ)
         Δq / rₐ  # simplified humidity flux w/o separate ET
     else
         # Compute humidity flux using the given ET scheme
         evtr = get_evapotranspiration(surface_hydrology)
-        compute_surface_humidity_flux(i, j, grid, fields, evtr, constants, atmos)
+        interception = get_canopy_interception(surface_hydrology)
+        compute_surface_humidity_flux(i, j, grid, fields, evtr, interception, constants, atmos)
     end
     # TODO: density should be evaluated at surface temperature for better accuracy
     ρₐ = air_density(i, j, grid, fields, atmos, constants)
@@ -215,9 +217,9 @@ saturated snow surface (see [`compute_sublimation_flux`](@ref)), `ρ_w` the dens
 latent heat of sublimation.
 
 This is the method for the snow-covered tile ([`SnowCovered`](@ref)); it is not weighted by the snow-covered
-area fraction. The vapor conductance of the snow surface is the stored `sublimation_conductance` of the tile
-with a `surface_hydrology` and `1/rₐ` without one (see [`sublimation_conductance`](@ref)); the sublimation
-of a saturated snow surface does not otherwise depend on the evapotranspiration scheme.
+area fraction. The vapor conductance of the snow surface is `1/rₐ` at the current skin temperature (see
+[`compute_sublimation_conductance`](@ref)); the sublimation of a saturated snow surface does not otherwise
+depend on the evapotranspiration scheme, so `surface_hydrology` is not used.
 """
 @propagate_inbounds function compute_latent_heat_flux(
         i, j, grid, fields,
@@ -231,8 +233,7 @@ of a saturated snow surface does not otherwise depend on the evapotranspiration 
     ) where {NF}
     L_sg = constants.thermodynamics.latent_heat_sublimation
     ρ_w = constants.material.density_water
-    g = sublimation_conductance(i, j, grid, fields, surface_hydrology, atmos)
-    E_subl = compute_sublimation_flux(i, j, grid, fields, constants, atmos, g)
+    E_subl = compute_sublimation_flux(i, j, grid, fields, constants, atmos)
     Hₗ = ρ_w * L_sg * E_subl
     return Hₗ
 end
@@ -277,7 +278,7 @@ flux on the snow-free tile and the sublimation flux on the snow-covered tile (se
 """
 @propagate_inbounds function compute_turbulent_fluxes!(
         out, i, j, grid, fields,
-        tile::AbstractSnowTile,
+        tile::AbstractSurfaceTile,
         tur::DiagnosedTurbulentFluxes,
         skinT::AbstractSkinTemperature,
         constants::PhysicalConstants,
@@ -296,4 +297,4 @@ end
 Prescribed turbulent fluxes are input fields supplied by an external coupler (already present in
 `fields`) and shared by both surface tiles, so there is nothing to compute or store.
 """
-@propagate_inbounds compute_turbulent_fluxes!(out, i, j, grid, fields, ::AbstractSnowTile, ::PrescribedTurbulentFluxes, args...) = nothing
+@propagate_inbounds compute_turbulent_fluxes!(out, i, j, grid, fields, ::AbstractSurfaceTile, ::PrescribedTurbulentFluxes, args...) = nothing

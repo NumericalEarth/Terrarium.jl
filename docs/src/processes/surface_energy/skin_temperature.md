@@ -106,7 +106,7 @@ default_skin_temperature_solver
 
 ```@docs; canonical = false
 compute_skin_temperature(i, j, grid, fields, skinT::ImplicitSkinTemperature, seb::AbstractSurfaceEnergyBalance, constants::PhysicalConstants, args...)
-compute_skin_temperature(i, j, grid, fields, tile::AbstractSnowTile, skinT::ImplicitSkinTemperature, seb::AbstractSurfaceEnergyBalance, constants::PhysicalConstants, args...)
+compute_skin_temperature(i, j, grid, fields, tile::AbstractSurfaceTile, skinT::ImplicitSkinTemperature, seb::AbstractSurfaceEnergyBalance, constants::PhysicalConstants, args...)
 compute_skin_temperature_residual!
 compute_skin_temperature_residual
 compute_initial_skin_temperature!

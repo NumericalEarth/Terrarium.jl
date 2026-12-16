@@ -79,7 +79,8 @@ R_{\text{net}}^{sn}(T_s^{sn}) + H^{sn}(T_s^{sn}) + LE^{sn}(T_s^{sn}) = G^{sn}(T_
 with the albedo and emissivity of the snow and the canopy above it (see [Albedo and emissivity](@ref)), the sublimation latent heat flux, and the conduction $G^{sn}$ into the snowpack, and its skin temperature is limited to the melting point, $T_s^{sn} = \min(\hat{T}_s^{sn}, 0\,°\text{C})$ (see [Skin temperature](@ref "Skin temperature")).
 The energy delivered to the top of the snowpack is the demand $Q_{\text{top}} = R_{\text{net}}^{sn} + H^{sn} + LE^{sn}$ at $T_s^{sn}$, which includes the surface-melt surplus whenever the limit is active.
 
-The tiles are not separate processes but variable namespaces of the same `SurfaceEnergyBalance`, declared by the two-argument `variables(seb, snow)`: the auxiliary variables of the surface energy balance are replicated in the namespaces `snow_free` and `snow`, and its inputs (for example `ground_temperature`) stay at the root, shared by both tiles.
+The tiles are not separate processes but variable namespaces of the same `SurfaceEnergyBalance`. The variables of a process on a tile are declared by `variables(tile, process)`, which by default are its auxiliary variables, and the two-argument `variables(seb, snow)` assembles the namespaces `snow_free` and `snow` from them when there is a snow component: the auxiliary variables of the surface energy balance are replicated in both namespaces, and its inputs (for example `ground_temperature`) stay at the root, shared by both tiles.
+The root variables `variables(seb)` are the complete variables of the surface energy balance without tiling, since an untiled configuration corresponds to a single tile covering the grid cell.
 The tile fields are addressed as, for example, `state.snow_free.skin_temperature` and `state.snow.skin_temperature`, or by the namespaced paths `:snow_free => :skin_temperature` and `:snow => :skin_temperature`.
 The root fields keep their grid-cell meaning and are formed by the aggregation after both tile solves:
 
@@ -127,9 +128,12 @@ The standalone flux launches evaluate the fluxes on the grid-cell state from the
 compute_surface_energy_fluxes!(state, grid, seb::SurfaceEnergyBalance, constants::PhysicalConstants, atmos::AbstractAtmosphere, hydrology::Optional{AbstractSurfaceHydrology}, args...)
 ```
 
-With a snow component, the variables of the surface energy balance are declared together with the snow, which adds variable namespaces for the snow-free and snow-covered surface tiles:
+The variables of a process on a surface tile are declared by `variables(tile, process)`, and with a snow component, the variables of the surface energy balance are declared together with the snow, which adds the namespaces of the snow-free and snow-covered surface tiles:
 
 ```@docs; canonical = false
+variables(::AbstractSurfaceTile, process)
+variables(::SnowCovered, seb::SurfaceEnergyBalance)
+variables(::SnowFree, ::PrescribedSurfaceEnergyBalance)
 variables(seb::SurfaceEnergyBalance, ::AbstractSnow)
 variables(seb::PrescribedSurfaceEnergyBalance, ::AbstractSnow)
 ```
@@ -144,7 +148,7 @@ aggregate_evapotranspiration!
 The tiles are identified by marker types, which select the per-tile methods of the surface kernel functions and name the tile namespaces:
 
 ```@docs; canonical = false
-AbstractSnowTile
+AbstractSurfaceTile
 SnowFree
 SnowCovered
 Base.nameof(::SnowFree)
@@ -154,8 +158,8 @@ Base.nameof(::SnowCovered)
 The fields for evaluating kernel functions on a tile are retrieved with the tile methods of `get_fields` and `auxiliary_fields`:
 
 ```@docs; canonical = false
-get_fields(state, tile::AbstractSnowTile, components...)
-auxiliary_fields(state, tile::AbstractSnowTile, components...)
+get_fields(state, tile::AbstractSurfaceTile, components...)
+auxiliary_fields(state, tile::AbstractSurfaceTile, components...)
 ```
 
 ## Kernel functions
@@ -165,7 +169,7 @@ The fused kernel evaluates each flux group through a per-process *mutating* vari
 With snow, the fused kernels evaluate the fluxes of each tile, and the aggregation forms the grid-cell fields from the tile fields:
 
 ```@docs; canonical = false
-compute_surface_energy_fluxes!(out, i, j, grid, fields, tile::AbstractSnowTile, seb::SurfaceEnergyBalance, constants::PhysicalConstants, atmos::AbstractAtmosphere, hydrology::Optional{AbstractSurfaceHydrology}, snow::Optional{AbstractSnow})
+compute_surface_energy_fluxes!(out, i, j, grid, fields, tile::AbstractSurfaceTile, seb::SurfaceEnergyBalance, constants::PhysicalConstants, atmos::AbstractAtmosphere, hydrology::Optional{AbstractSurfaceHydrology}, snow::Optional{AbstractSnow})
 compute_surface_energy_fluxes!(out, i, j, grid, fields, seb::SurfaceEnergyBalance, constants::PhysicalConstants, atmos::AbstractAtmosphere, hydrology::Optional{AbstractSurfaceHydrology})
 finalize_grid_surface_energy_balance!
 weighted_mean

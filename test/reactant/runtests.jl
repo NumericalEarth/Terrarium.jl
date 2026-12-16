@@ -47,6 +47,8 @@ include("setup.jl")
     test_model(:vegetation_column)            # standalone PrescribedVegetation, constant LAI
     test_model(:vegetation_column_lai_cycle)  # …with a cyclical FieldTimeSeries LAI input interpolated in the traced loop
     test_model(:land_default)                 # default LandModel: soil + snow + vegetation (NewtonSolver skin temperature)
+    test_model(:land_prescribed_aerodynamic_resistance)  # …with the aerodynamic resistance as an input field
+    test_model(:land_bulk_richardson_aerodynamics)       # …with stability-dependent exchange coefficient (BulkRichardsonAerodynamics)
 end
 
 # A compiled run updates the Reactant clock's `ConcreteRNumber` time in place; `initialize!` must

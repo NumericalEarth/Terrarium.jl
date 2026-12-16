@@ -40,6 +40,12 @@ for turbulent heat and moisture exchange between the land surface and atmosphere
 """
 abstract type AbstractAerodynamics{NF} end
 
+"""
+Base type for stability functions that give the stability factor of the exchange coefficient in
+[`BulkRichardsonAerodynamics`](@ref) as a function of the bulk Richardson number.
+"""
+abstract type AbstractStabilityFunction{NF} end
+
 # Process types
 
 """

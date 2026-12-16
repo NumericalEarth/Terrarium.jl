@@ -280,6 +280,173 @@ end
     end
 end
 
+@testset "Implicit skin temperature: BulkRichardsonAerodynamics" begin
+    NF = Float64
+    grid = ColumnGrid(CPU(), NF, ExponentialSpacing(N = 10))
+    solver = Terrarium.default_skin_temperature_solver(NF)
+    skin_temperature = ImplicitSkinTemperature(NF; κₛ = 0.5, solver)
+    seb = SurfaceEnergyBalance(NF; skin_temperature)
+    stable_functions = (
+        "no stable correction" => Terrarium.NoStableCorrection(NF),
+        "inverse linear" => Terrarium.InverseLinearStableFunction(NF; stable_factor = 5.0),
+        "quadratic cutoff" => Terrarium.QuadraticCutoffStableFunction(NF),
+    )
+    # (shortwave down, longwave down, air temperature, ground temperature, wind speed): daytime heating,
+    # a nighttime inversion at moderate wind, and a nighttime inversion at low wind
+    conditions = (
+        "daytime heating" => (800.0, 300.0, 15.0, 13.0, 3.0),
+        "nighttime inversion" => (0.0, 250.0, 5.0, 1.0, 2.0),
+        "low wind inversion" => (0.0, 230.0, 5.0, 1.0, 0.1),
+    )
+    for (stable_name, stable) in stable_functions, (condition_name, condition) in conditions
+        @testset "$stable_name, $condition_name" begin
+            aerodynamics = Terrarium.BulkRichardsonAerodynamics(NF; stability_function = Terrarium.PiecewiseStabilityFunction(NF; stable))
+            atmosphere = Terrarium.PrescribedAtmosphere(NF; aerodynamics)
+            model = SurfaceEnergyModel(grid, surface_energy_balance = seb, atmosphere = atmosphere)
+            state = StateVariables(model)
+            SW, LW, T_air, T_ground, wind = condition
+            results = test_skin_temperature_solve!(
+                state, grid, model;
+                surface_shortwave_down = SW,
+                surface_longwave_down = LW,
+                air_pressure = 101_325,
+                air_temperature = T_air,
+                relative_humidity = 0.7,
+                ground_temperature = T_ground,
+                windspeed = wind,
+            )
+            @test isfinite(results.sensible_heat_flux)
+            # repeated solves under fixed forcing do not oscillate between steps
+            Ts = [state.skin_temperature[1, 1]]
+            LEs = [state.latent_heat_flux[1, 1]]
+            for _ in 1:6
+                Terrarium.update_state!(state, model, InputSources(NF))
+                push!(Ts, state.skin_temperature[1, 1])
+                push!(LEs, state.latent_heat_flux[1, 1])
+            end
+            @test all(isfinite, Ts)
+            @test all(isfinite, LEs)
+            ΔTs = diff(Ts)
+            @test abs(ΔTs[end]) < 1.0e-3
+            @test !any(i -> ΔTs[i] * ΔTs[i + 1] < 0 && abs(ΔTs[i]) > 1.0e-3, 1:(length(ΔTs) - 1))
+            # ... and neither does the latent heat flux
+            ΔLEs = diff(LEs)
+            @test abs(ΔLEs[end]) < 1.0e-2
+            @test !any(i -> ΔLEs[i] * ΔLEs[i + 1] < 0 && abs(ΔLEs[i]) > 1.0e-2, 1:(length(ΔLEs) - 1))
+        end
+    end
+end
+
+@testset "Implicit skin temperature: vapor conductances at the solved skin temperature" begin
+    NF = Float64
+    grid = ColumnGrid(CPU(), NF, ExponentialSpacing(N = 10))
+    atmosphere = Terrarium.PrescribedAtmosphere(NF; aerodynamics = Terrarium.BulkRichardsonAerodynamics(NF))
+    soil = SoilEnergyWaterCarbon(NF; hydrology = SoilHydrology(NF, RichardsEq()))
+    # (shortwave down, longwave down, air temperature, ground temperature, wind speed): daytime heating and a nighttime inversion
+    conditions = (
+        "daytime heating" => (800.0, 300.0, 15.0, 13.0, 3.0),
+        "nighttime inversion" => (0.0, 250.0, 5.0, 1.0, 2.0),
+    )
+    solve(state, grid, model, condition; kwargs...) = test_skin_temperature_solve!(
+        state, grid, model;
+        surface_shortwave_down = condition[1],
+        surface_longwave_down = condition[2],
+        air_pressure = 101_325,
+        air_temperature = condition[3],
+        relative_humidity = 0.7,
+        ground_temperature = condition[4],
+        windspeed = condition[5],
+        kwargs...
+    )
+
+    @testset "Bare ground, $condition_name" for (condition_name, condition) in conditions
+        model = LandModel(grid; soil, atmosphere, vegetation = nothing)
+        state = StateVariables(model)
+        solve(state, grid, model, condition)
+        constants = model.constants
+        ρ_air = Terrarium.air_density(1, 1, grid, state, atmosphere, constants)
+        L_lv = constants.thermodynamics.latent_heat_vaporization
+        Tₛ = state.skin_temperature[1, 1]
+        β = state.ground_evaporation_resistance_factor[1, 1]
+        rₐ = Terrarium.aerodynamic_resistance(1, 1, grid, state, constants, atmosphere)
+        Δq = Terrarium.compute_specific_humidity_difference(1, 1, grid, state, atmosphere, constants, Tₛ)
+        # the latent heat flux uses the conductance β/rₐ at the solved skin temperature
+        @test state.latent_heat_flux[1, 1] ≈ L_lv * ρ_air * β * Δq / rₐ rtol = 1.0e-8
+        # the sensible heat flux uses the same aerodynamic resistance
+        Tₐ = state.air_temperature[1, 1]
+        pₐ = state.air_pressure[1, 1]
+        qₐ = state.specific_humidity[1, 1]
+        cₐ = Terrarium.specific_heat_capacity_moist_air(constants.thermodynamics, qₐ)
+        ρₐ = Thermodynamics.air_density(constants.thermodynamics, Terrarium.celsius_to_kelvin(constants.thermodynamics, Tₐ), pₐ, qₐ)
+        @test state.sensible_heat_flux[1, 1] ≈ cₐ * ρₐ * (Tₛ - Tₐ) / rₐ rtol = 1.0e-8
+        # under unstable stratification, the aerodynamic resistance depends on the skin temperature, so that a lagged conductance would differ
+        if Tₛ > Tₐ
+            fields_neutral = merge(Terrarium.get_fields(state, atmosphere, model.surface_energy_balance), (; skin_temperature = state.air_temperature))
+            rₐ_neutral = Terrarium.aerodynamic_resistance(1, 1, grid, fields_neutral, constants, atmosphere)
+            @test abs(rₐ - rₐ_neutral) > 1.0e-3 * rₐ
+        end
+    end
+
+    @testset "Vegetated, $condition_name" for (condition_name, condition) in conditions
+        model = LandModel(grid; soil, atmosphere, vegetation = PrescribedVegetation(NF))
+        state = StateVariables(model)
+        solve(state, grid, model, condition; leaf_area_index = NF(2))
+        constants = model.constants
+        evtr = Terrarium.get_evapotranspiration(model.surface_hydrology)
+        interception = Terrarium.get_canopy_interception(model.surface_hydrology)
+        ρ_air = Terrarium.air_density(1, 1, grid, state, atmosphere, constants)
+        L_lv = constants.thermodynamics.latent_heat_vaporization
+        Tₛ = state.skin_temperature[1, 1]
+        Tg = state.ground_temperature[1, 1]
+        β = state.ground_evaporation_resistance_factor[1, 1]
+        g_stm = state.canopy_water_conductance[1, 1]
+        f_can = state.saturation_canopy_water[1, 1]
+        rₐ = Terrarium.aerodynamic_resistance(1, 1, grid, state, constants, atmosphere)
+        rₐ_can = Terrarium.aerodynamic_resistance(1, 1, grid, state, atmosphere, evtr)
+        Δq_s = Terrarium.compute_specific_humidity_difference(1, 1, grid, state, atmosphere, constants, Tₛ)
+        Δq_g = Terrarium.compute_specific_humidity_difference(1, 1, grid, state, atmosphere, constants, Tg)
+        # conductances recomputed from the stored factors and the aerodynamic resistance at the solved skin temperature
+        g_gnd = β / (rₐ + rₐ_can)
+        g_can = f_can / rₐ
+        g_trp = g_stm / (1 + g_stm * rₐ)
+        Q_h = Δq_g * g_gnd + Δq_s * g_can + max(Δq_s * g_trp, 0)
+        @test state.latent_heat_flux[1, 1] ≈ L_lv * ρ_air * Q_h rtol = 1.0e-8
+        @test Terrarium.compute_surface_humidity_flux(1, 1, grid, state, evtr, interception, constants, atmosphere) ≈ Q_h rtol = 1.0e-8
+        ρ_w = constants.material.density_water
+        @test state.evaporation_ground[1, 1] ≈ Δq_g * g_gnd * ρ_air / ρ_w rtol = 1.0e-8
+        @test state.transpiration[1, 1] ≈ max(Δq_s * g_trp, 0) * ρ_air / ρ_w rtol = 1.0e-8
+    end
+
+    @testset "Snow tiles, $condition_name" for (condition_name, condition) in conditions
+        snow = SingleLayerSnow(NF)
+        model = LandModel(grid; soil, atmosphere, snow, vegetation = nothing)
+        state = StateVariables(model)
+        solve(state, grid, model, condition; snow_water_equivalent = NF(0.001))
+        constants = model.constants
+        seb = model.surface_energy_balance
+        hydrology = model.surface_hydrology
+        L_lv = constants.thermodynamics.latent_heat_vaporization
+        L_sg = constants.thermodynamics.latent_heat_sublimation
+        ρ_w = constants.material.density_water
+        # snow-free tile
+        fields_sf = get_fields(state, SnowFree(), seb, atmosphere, hydrology, snow)
+        ρ_air = Terrarium.air_density(1, 1, grid, fields_sf, atmosphere, constants)
+        Tₛ = fields_sf.skin_temperature[1, 1]
+        β = state.ground_evaporation_resistance_factor[1, 1]
+        rₐ = Terrarium.aerodynamic_resistance(1, 1, grid, fields_sf, constants, atmosphere)
+        Δq = Terrarium.compute_specific_humidity_difference(1, 1, grid, fields_sf, atmosphere, constants, Tₛ)
+        @test state.snow_free.latent_heat_flux[1, 1] ≈ L_lv * ρ_air * β * Δq / rₐ rtol = 1.0e-8
+        # snow-covered tile
+        fields_sn = get_fields(state, SnowCovered(), seb, atmosphere, hydrology, snow)
+        Tₛ_sn = fields_sn.skin_temperature[1, 1]
+        rₐ_sn = Terrarium.aerodynamic_resistance(1, 1, grid, fields_sn, constants, atmosphere)
+        Δq_sn = Terrarium.compute_specific_humidity_difference(1, 1, grid, fields_sn, atmosphere, constants, Tₛ_sn)
+        E_subl = ρ_air * Δq_sn / (rₐ_sn * ρ_w)
+        @test state.snow.sublimation[1, 1] ≈ E_subl rtol = 1.0e-8
+        @test state.snow.latent_heat_flux[1, 1] ≈ ρ_w * L_sg * E_subl rtol = 1.0e-8
+    end
+end
+
 @testset "Implicit skin temperature: LandModel stress test" begin
     grid = ColumnGrid(CPU(), Float64, UniformSpacing(Δz = 0.01, N = 100))
     NF = eltype(grid)

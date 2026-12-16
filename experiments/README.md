@@ -9,6 +9,7 @@ Expect to adapt a script to the current interfaces before reusing it.
 
 - `diagnostics/`: diagnostics and validation experiments, which share one project environment (`diagnostics/Project.toml`).
   - `snow/`: seasonal snow accumulation and ablation in a single column and in coupled global simulations with SpeedyWeather (see `snow/README.md`).
+  - `surface_fluxes/`: sensible and latent heat fluxes of a single column under a diurnal cycle for different aerodynamics configurations (see `surface_fluxes/README.md`).
 
 ## Environments
 

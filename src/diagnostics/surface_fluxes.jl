@@ -15,7 +15,7 @@ Return a `KernelFunctionOperation` that computes the skin temperature residual o
 ([`SnowFree`](@ref) or [`SnowCovered`](@ref)) of a `LandModel` with snow over all grid cells (see the method
 taking the model components).
 """
-diagnose_skin_temperature_residual(state, model::LandModel, tile::AbstractSnowTile) =
+diagnose_skin_temperature_residual(state, model::LandModel, tile::AbstractSurfaceTile) =
     diagnose_skin_temperature_residual(state, model.grid, tile, model.surface_energy_balance, model.constants, model.snow)
 
 """
@@ -52,7 +52,7 @@ snow-covered area (see [`compute_snow_melt_energy_flux!`](@ref)).
 """
 function diagnose_skin_temperature_residual(
         state, grid,
-        tile::AbstractSnowTile,
+        tile::AbstractSurfaceTile,
         seb::SurfaceEnergyBalance,
         constants::PhysicalConstants,
         snow::AbstractSnow
@@ -69,7 +69,12 @@ Return a `KernelFunctionOperation` that computes the kinematic surface humidity 
 over all grid cells (see the method taking the model components).
 """
 diagnose_surface_humidity_flux(state, model::LandModel) =
-    diagnose_surface_humidity_flux(state, model.grid, get_evapotranspiration(model.surface_hydrology), model.constants, model.atmosphere)
+    diagnose_surface_humidity_flux(
+    state, model.grid,
+    get_evapotranspiration(model.surface_hydrology),
+    get_canopy_interception(model.surface_hydrology),
+    model.constants, model.atmosphere
+)
 
 """
     $TYPEDSIGNATURES
@@ -80,10 +85,11 @@ Return a `KernelFunctionOperation` that computes the kinematic surface humidity 
 function diagnose_surface_humidity_flux(
         state, grid,
         evapotranspiration::AbstractEvapotranspiration,
+        interception::AbstractCanopyInterception,
         constants::PhysicalConstants,
         atmos::AbstractAtmosphere
     )
-    return kernel_operation2D(compute_surface_humidity_flux, state, grid, evapotranspiration, constants, atmos)
+    return kernel_operation2D(compute_surface_humidity_flux, state, grid, evapotranspiration, interception, constants, atmos)
 end
 
 """
@@ -102,7 +108,7 @@ Return a `KernelFunctionOperation` that computes the evapotranspiration flux (m/
 surface `tile` of a `LandModel` with snow over all grid cells, per unit area of the tile (see the methods
 taking the model components and a surface tile marker).
 """
-diagnose_evaporation_flux(state, model::LandModel, tile::AbstractSnowTile) =
+diagnose_evaporation_flux(state, model::LandModel, tile::AbstractSurfaceTile) =
     diagnose_evaporation_flux(state, model.grid, tile, get_evapotranspiration(model.surface_hydrology))
 
 """
