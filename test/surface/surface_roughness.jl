@@ -40,4 +40,3 @@ using Terrarium: BulkRichardsonAerodynamics, ConstantSurfaceRoughness, Prescribe
         @test C_equal ≈ κ^2 / log(10)^2
     end
 end
-

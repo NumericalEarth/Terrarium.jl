@@ -67,11 +67,11 @@ variables(::PrescribedAerodynamicResistance{NF}) where {NF} = (
 Return the prescribed aerodynamic resistance `rₐ` (s/m) at grid cell `i, j`.
 """
 @propagate_inbounds compute_aerodynamic_resistance(
-        i, j, grid, fields,
-        aero::PrescribedAerodynamicResistance,
-        constants::PhysicalConstants,
-        atmos::AbstractAtmosphere
-    ) = fields.aerodynamic_resistance[i, j, 1]
+    i, j, grid, fields,
+    aero::PrescribedAerodynamicResistance,
+    constants::PhysicalConstants,
+    atmos::AbstractAtmosphere
+) = fields.aerodynamic_resistance[i, j, 1]
 
 """
     $TYPEDSIGNATURES

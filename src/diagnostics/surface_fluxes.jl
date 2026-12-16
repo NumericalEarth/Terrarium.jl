@@ -70,11 +70,11 @@ over all grid cells (see the method taking the model components).
 """
 diagnose_surface_humidity_flux(state, model::LandModel) =
     diagnose_surface_humidity_flux(
-        state, model.grid,
-        get_evapotranspiration(model.surface_hydrology),
-        get_canopy_interception(model.surface_hydrology),
-        model.constants, model.atmosphere
-    )
+    state, model.grid,
+    get_evapotranspiration(model.surface_hydrology),
+    get_canopy_interception(model.surface_hydrology),
+    model.constants, model.atmosphere
+)
 
 """
     $TYPEDSIGNATURES
