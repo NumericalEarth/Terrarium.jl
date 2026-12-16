@@ -1,6 +1,6 @@
 # SpeedyWeatherTerrariumExt: coupling changes for the Terrarium aerodynamics schemes
 
-> Status: **planned**. Changes to `SpeedyWeatherTerrariumExt` in SpeedyWeather.jl that go with the aerodynamics schemes of Terrarium; to be made on a SpeedyWeather development branch and proposed upstream separately. Nothing has been changed in SpeedyWeather.jl.
+> Status: **completed**. Merged in [#1484](https://github.com/SpeedyWeather/SpeedyWeather.jl/pull/1484)
 
 Date of initial draft: 2026-12-14
 
