@@ -101,9 +101,10 @@ end
     $TYPEDSIGNATURES
 
 Collect the variables of all processes of the [`LandModel`](@ref), followed by those of its initializer.
-Unlike the default for `AbstractModel`s, the surface energy balance declares its variables together with
-the snow component (see the two-argument [`variables`](@ref) of the [`SurfaceEnergyBalance`](@ref)), which
-splits the surface into snow-free and snow-covered tiles when snow is present.
+Unlike the default for `AbstractModel`s, the surface energy balance and the surface hydrology declare their
+variables together with the snow component (see the two-argument [`variables`](@ref) of the
+[`SurfaceEnergyBalance`](@ref)), which splits the surface into snow-free and snow-covered tiles when snow is
+present.
 """
 function variables(model::LandModel)
     # Same components and order as `processes(model)`; `variables(nothing)` is empty for absent components

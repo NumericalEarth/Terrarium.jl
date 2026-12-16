@@ -1,75 +1,19 @@
 """
     $TYPEDSIGNATURES
 
-Variables of the evapotranspiration scheme `evtr` coupled to a snow component. Evapotranspiration belongs
-to the snow-free surface tile, so its flux variables (see [`flux_variables`](@ref)) are replicated in the
-`snow_free` namespace, where they hold the values per unit snow-free area at the snow-free skin temperature.
-The resistance factors (see [`resistance_factor_variables`](@ref)) do not depend on the snow cover or on the
-skin temperature, so they stay at the root only and are read from there by the snow-free tile. The vapor
-conductances are not stored: they are evaluated at the skin temperature wherever they are used (see
-[`compute_evapotranspiration_conductances`](@ref)). The snow-covered tile sublimates instead; its
-`sublimation` rate per unit snow-covered area is declared in the `snow` namespace and computed at the
-snow-covered skin temperature (see [`compute_sublimation_flux`](@ref)). The root flux variables
-keep their names and hold the grid-cell means read by the soil, canopy, and snow processes, formed by the
-surface tile aggregation (see [`compute_grid_evapotranspiration!`](@ref)): the fluxes as
-`(1 − f_snow)·Eˢᶠ` and the root `sublimation` (an input of the snow component) as `f_snow·E_subl` of the
-per-area `snow => sublimation`.
+Variables of the evapotranspiration scheme on the snow-covered surface `tile`, which sublimates instead of
+evaporating: the `sublimation` rate per unit snow-covered area at the snow-covered skin temperature (see
+[`compute_sublimation_flux`](@ref)), which does not depend on the evapotranspiration scheme. The root
+`sublimation`, the grid-cell mean `f_snow·E_subl`, is an input of the snow component. The snow-free tile holds
+the fluxes of the scheme per unit snow-free area at the snow-free skin temperature (see the methods for
+`SnowFree`), and the root holds their grid-cell means `(1 − f_snow)·Eˢᶠ` (see
+[`compute_grid_evapotranspiration!`](@ref)). The ground evaporation resistance factor does not differ between
+tiles and is stored at the root only. The vapor conductances are not stored: they are evaluated at the skin
+temperature wherever they are used (see [`compute_evapotranspiration_conductances`](@ref)).
 """
-function variables(evtr::AbstractEvapotranspiration, ::AbstractSnow)
-    sublimation_vars = (
-        auxiliary(:sublimation, Surface(XY()), units = u"m/s", desc = "Sublimation rate per unit snow-covered area (SWE)"),
-    )
-    return (
-        variables(evtr)...,
-        namespace(:snow_free, flux_variables(evtr)),
-        namespace(:snow, sublimation_vars),
-    )
-end
-
-"""
-    resistance_factor_variables(evtr::AbstractEvapotranspiration)
-
-Auxiliary variables of the evapotranspiration scheme `evtr` that hold the resistance factors of its vapor
-conductances, i.e. the factors that depend on the soil and are therefore stored. They do not depend on the
-skin temperature, and with a snow component they are declared at the root only (see [`variables`](@ref)).
-"""
-function resistance_factor_variables end
-
-"""
-    $TYPEDSIGNATURES
-
-Auxiliary variables of the evapotranspiration scheme `evtr` that hold its fluxes, i.e. its auxiliary
-variables other than the resistance factors (see [`resistance_factor_variables`](@ref)). With a snow component, these
-are replicated in the `snow_free` namespace and hold grid-cell means at the root.
-"""
-function flux_variables(evtr::AbstractEvapotranspiration)
-    factor_names = map(varname, resistance_factor_variables(evtr))
-    return filter(var -> varname(var) ∉ factor_names, auxiliary_variables(variables(evtr)))
-end
-
-"""
-    $TYPEDSIGNATURES
-
-Output fields of the evapotranspiration scheme `evtr` on the snow-free `tile`: the resistance factors from
-the root, where they are declared with a snow component, and the fluxes from the `snow_free` namespace.
-"""
-@inline function auxiliary_fields(state, tile::SnowFree, evtr::AbstractEvapotranspiration)
-    factors = get_fields(state, resistance_factor_variables(evtr))
-    fluxes = get_fields(getproperty(state, nameof(tile)), flux_variables(evtr))
-    return merge(factors, fluxes)
-end
-
-"""
-    $TYPEDSIGNATURES
-
-Output fields of the evapotranspiration scheme on the snow-covered `tile`: the `sublimation` rate of the
-saturated snow surface in the `snow` namespace, which does not depend on the evapotranspiration scheme (see
-[`compute_sublimation!`](@ref)).
-"""
-@inline function auxiliary_fields(state, tile::SnowCovered, ::AbstractEvapotranspiration)
-    tile_state = getproperty(state, nameof(tile))
-    return (; sublimation = tile_state.sublimation)
-end
+variables(::SnowCovered, ::AbstractEvapotranspiration) = (
+    auxiliary(:sublimation, Surface(XY()), units = u"m/s", desc = "Sublimation rate per unit snow-covered area (SWE)"),
+)
 
 # Compatibility dispatch for vegetation-free configurations
 # TODO: This suggests a need for a redesign of the call interface
@@ -88,7 +32,7 @@ function compute_auxiliary!(
 end
 function compute_auxiliary!(
         state, grid,
-        tile::AbstractSnowTile,
+        tile::AbstractSurfaceTile,
         evaporation::AbstractEvapotranspiration,
         interception::NoCanopyInterception,
         constants::PhysicalConstants,

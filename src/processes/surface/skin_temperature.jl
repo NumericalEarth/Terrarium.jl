@@ -32,7 +32,7 @@ variables(::PrescribedSkinTemperature) = (
 # The skin temperature is prescribed (an input field), so there is no implicit solve: the fused
 # surface-energy-balance kernel just evaluates the fluxes from the prescribed skin temperature. With snow,
 # both tiles share the prescribed (root) skin temperature, and the melting-point limit does not apply.
-@propagate_inbounds solve_skin_temperature!(out, i, j, grid, fields, ::AbstractSnowTile, ::PrescribedSkinTemperature, args...) = nothing
+@propagate_inbounds solve_skin_temperature!(out, i, j, grid, fields, ::AbstractSurfaceTile, ::PrescribedSkinTemperature, args...) = nothing
 
 # Implicit skin temperature
 
@@ -203,7 +203,7 @@ area fraction.
 """
 @propagate_inbounds function compute_skin_temperature(
         i, j, grid, fields,
-        tile::AbstractSnowTile,
+        tile::AbstractSurfaceTile,
         skinT::ImplicitSkinTemperature,
         seb::AbstractSurfaceEnergyBalance,
         constants::PhysicalConstants,
@@ -248,7 +248,7 @@ tile. The fields `out` and `fields` must be those of the tile (see [`get_fields`
 """
 @propagate_inbounds function compute_skin_temperature_residual!(
         out, i, j, grid, fields,
-        tile::AbstractSnowTile,
+        tile::AbstractSurfaceTile,
         skinT::ImplicitSkinTemperature,
         seb::AbstractSurfaceEnergyBalance,
         constants::PhysicalConstants,
@@ -278,7 +278,7 @@ surplus `Q_melt = Q_top − Gˢⁿ` (see [`thermal_interface`](@ref) and [`compu
 """
 @propagate_inbounds function compute_skin_temperature_residual(
         i, j, grid, fields,
-        tile::AbstractSnowTile,
+        tile::AbstractSurfaceTile,
         skinT::ImplicitSkinTemperature,
         seb::AbstractSurfaceEnergyBalance,
         constants::PhysicalConstants,

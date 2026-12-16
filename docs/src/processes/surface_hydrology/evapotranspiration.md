@@ -278,6 +278,7 @@ compute_auxiliary!(state, grid, ::PALADYNCanopyEvapotranspiration, ::AbstractCan
 
 With a snow component, each grid cell is split into a snow-free and a snow-covered surface tile (see [Surface energy balance](@ref surface_energy_balance_docs)).
 Evapotranspiration belongs to the snow-free tile: its fluxes are computed in the `snow_free` namespace, per unit snow-free area and at the snow-free skin temperature $T_s^{sf}$, without any snow-cover scaling, while its resistance factor, which depends on neither the snow cover nor the skin temperature, stays at the root.
+The variables of each tile are declared by the methods of `variables(tile, evtr)`, and the root variables `variables(evtr)` include the fluxes of the snow-free tile as their grid-cell values.
 The snow-covered tile sublimates instead, as a saturated surface at the snow-covered skin temperature $T_s^{sn}$,
 
 ```math
@@ -294,12 +295,11 @@ LE = \rho_w \left[(1 - f_{\text{snow}})\, L_{lv}\, E^{sf} + f_{\text{snow}}\, L_
 The evapotranspiration of each tile per unit tile area can be diagnosed with `diagnose_evaporation_flux(state, model, tile)` for the [`SnowFree`](@ref) and [`SnowCovered`](@ref) markers, while `diagnose_evaporation_flux(state, model)` without a marker returns the grid-cell mean, with or without snow.
 
 ```@docs; canonical = false
-variables(evtr::AbstractEvapotranspiration, ::AbstractSnow)
-resistance_factor_variables
-flux_variables
-auxiliary_fields(state, tile::SnowFree, evtr::AbstractEvapotranspiration)
-auxiliary_fields(state, tile::SnowCovered, ::AbstractEvapotranspiration)
-variables(hydrology::SurfaceHydrology, snow::Optional{AbstractSnow})
+variables(::SnowFree, ::BareGroundEvaporation)
+variables(::SnowFree, ::PALADYNCanopyEvapotranspiration)
+variables(::SnowCovered, ::AbstractEvapotranspiration)
+variables(tile::AbstractSurfaceTile, hydrology::SurfaceHydrology)
+variables(hydrology::SurfaceHydrology, ::AbstractSnow)
 compute_auxiliary!(state, grid, hydrology::SurfaceHydrology, constants::PhysicalConstants, atmos::AbstractAtmosphere, soil::Optional{AbstractSoil}, vegetation::Optional{AbstractVegetation}, snow::Optional{AbstractSnow}, args...)
 compute_evapotranspiration!
 compute_auxiliary!(state, grid, tile::SnowFree, evaporation::BareGroundEvaporation, ::NoCanopyInterception, constants::PhysicalConstants, atmos::AbstractAtmosphere, soil::Optional{AbstractSoil})

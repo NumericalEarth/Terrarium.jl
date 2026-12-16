@@ -1,6 +1,6 @@
 # Prescribed and stability-dependent aerodynamic resistance following PALADYN
 
-> Status: **in progress**. Phase 1 and Revisions 1–3 committed (21891bd3b); Revision 4 (vapor conductances implicit in the skin temperature) being implemented.
+> Status: **in progress**. Phase 1 and Revisions 1–3 committed (21891bd3b); Revision 4 (vapor conductances implicit in the skin temperature) committed (d01ecfc7d); Revision 5 (root and per-tile variable declarations) implemented, uncommitted.
 
 Date of initial draft: 2026-12-14
 
@@ -645,3 +645,53 @@ Testing:
 - New test: with `BulkRichardsonAerodynamics`, the conductances used in the latent heat flux at the solved skin temperature equal those recomputed from the stored factors and $r_a(T_s^{n+1})$, i.e. $H$ and $LE$ use the same $r_a$ (replaces the planned $H$/$LE$ inconsistency measurement of section 5).
 - The oscillation test of section 5 also checks $LE$.
 - Affected test files: aerodynamics, surface tiles, skin temperature, the evapotranspiration and canopy tests, the full suite, and, since `test/differentiability/aerodynamics_diff.jl` uses the land model with these schemes, the Enzyme aerodynamics test.
+
+### Revision 5 (2026-12-16, Claude Opus 5.5)
+
+> what if we made `variables(process)` always refer to top-level (grid) variables and define tile variables only in the per-tile dispatches which are then called by the orchestrating model?
+
+> I think option 2 works because, generally speaking, an untiled configuration does implicitly correspond to one tile. In the example you gave, a model with vegetation would default to having *only* a vegetated title (possibly still with an area fraction... but no tiling). So let's do that. Where necessary, a little bit of duplication between variables decalrations is acceptable.
+
+> I think I would rather just explicitly assemble the namespace is the variables method directly
+
+> maybe we should just keep the variables(process, ::AbstractSnow) dispatches and assemble the namespaces there?
+
+An earlier design for this revision, with separate `grid_variables` and `tile_variables` functions, was implemented and then reverted; it is recorded in commit 5d4e36ccc.
+
+Problem: Revision 4 introduced an evapotranspiration-specific split (`resistance_factor_variables` and `flux_variables`) to keep the tile-independent resistance factor $\beta$ at the root, and the surface energy balance and the evapotranspiration each declare their tile namespaces in their own two-argument `variables(process, ::AbstractSnow)`.
+Which tiles exist is a decision of the coupling (whether there is snow, and later other tilings), not of the process.
+
+Design:
+- `variables(process)` is everything that lives at the top level of the process variable namespace: the variables shared by all tiles and the grid-cell values of the tiled quantities.
+  Without tiling, this is the complete state of the process, since an untiled configuration corresponds to a single tile covering the grid cell; with tiling, the root fields of the tiled quantities hold the grid-cell (area-weighted) means.
+  Its meaning does not change for any process.
+- `variables(tile::AbstractSurfaceTile, process)` is what lives in the namespace `nameof(tile)`.
+  Its default is `auxiliary_variables(variables(process))`: tiles hold the auxiliary variables of the process, while inputs and prognostic variables stay at the root (as now; `get_fields(state, tile, ...)` reads them from the root).
+  Methods are defined only where a tile differs from that default:
+  - the evapotranspiration schemes on `SnowFree`: the fluxes without $\beta$; the root `variables(evtr)` is built from them as `(β, inputs..., variables(SnowFree(), evtr)...)`;
+  - the evapotranspiration on `SnowCovered`: only the per-area `sublimation`;
+  - `SurfaceEnergyBalance` on `SnowCovered`: its auxiliaries and `snow_melt_energy_flux`;
+  - `PrescribedSurfaceEnergyBalance`: none (`()`) on both tiles, since it is not tiled;
+  - `SurfaceHydrology`: those of its evapotranspiration, since canopy interception and surface runoff are not (currently) tiled.
+  Duplication between the root and tile declarations is acceptable where needed.
+- The two-argument `variables(seb::SurfaceEnergyBalance, ::AbstractSnow)` and `variables(hydrology::SurfaceHydrology, ::AbstractSnow)` are kept and assemble the namespaces explicitly: the root `variables(process)`, followed by `namespace(:snow_free, variables(SnowFree(), process))` and `namespace(:snow, variables(SnowCovered(), process))`.
+  `variables(seb::PrescribedSurfaceEnergyBalance, ::AbstractSnow)` is kept and returns `variables(seb)`.
+  `variables(model::LandModel)`, `solve_surface_energy_balance!`, and `aggregate_evapotranspiration!` call them as before.
+  (The approved draft used a helper `tile_namespaces(process, snow)` called by these three instead; changed during implementation at the reviewer's request.)
+- `auxiliary_fields(state, tile, components...)` returns the root auxiliary fields of `components` merged with the fields of `variables(tile, component)` from the tile namespace, with the tile fields taking precedence (the same rule as `get_fields(state, tile, ...)`).
+  This replaces the evapotranspiration-specific `auxiliary_fields` methods and the `SnowCovered` method for the surface hydrology.
+  A tile `out` may then contain root fields that the tile kernel does not write (e.g. the root flux means on the snow-covered tile); this is harmless.
+- Removed: `resistance_factor_variables`, `flux_variables`, and `variables(evtr::AbstractEvapotranspiration, ::AbstractSnow)`; `variables(hydrology::SurfaceHydrology, snow::Optional{AbstractSnow})` is replaced by a method for `::AbstractSnow` (without snow, the generic fallback returns `variables(hydrology)`).
+  `evapotranspiration_out` uses `variables(SnowFree(), evtr)`.
+- `AbstractSnowTile` is renamed `AbstractSurfaceTile` (not exported); `SnowFree` and `SnowCovered` keep their names.
+- No state variable is added or removed, and no numerical result changes.
+
+Testing:
+- The state layout (variable names and kinds at the root and in the tile namespaces) is compared with Revision 4 (d01ecfc7d) for land models with and without snow, with and without vegetation, with the prescribed surface energy balance, and with `BulkRichardsonAerodynamics`.
+- Tests that use the removed functions are updated (`test/surface/surface_tiles.jl`, `test/surface/surface_tiles_solve.jl`); new tests check that each tile namespace holds `variables(tile, process)` and that the root holds `variables(process)`.
+- Affected test files: surface tiles, surface tiles solve, skin temperature, the surface energy balance, evapotranspiration, and surface hydrology tests, aerodynamics, and the full suite.
+  The Enzyme and Reactant suites are not run locally, since neither extension nor their tests change.
+
+Documentation: the surface energy balance and evapotranspiration pages describe the root and per-tile declarations and list the new methods.
+
+Future work (not in this revision): nested tiles by wrapping, e.g. `SnowCovered(Vegetated())`, with the parent as a type parameter, nested namespaces from `nameof`, and area fractions multiplied along the chain.

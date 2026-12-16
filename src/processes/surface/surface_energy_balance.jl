@@ -106,31 +106,36 @@ variables(seb::SurfaceEnergyBalance) = tuplejoin(
 """
     $TYPEDSIGNATURES
 
-Variables of the surface energy balance coupled to an optional `snow` component. Without snow
-(`nothing`), these are just the variables of `seb`. With snow, each grid cell is split into a snow-free
-and a snow-covered surface tile, and the variable namespaces `snow_free` and `snow` (one per tile)
-replicate the auxiliary variables declared by the surface energy balance (its skin temperature, fluxes,
-albedo, and emissivity). Its input variables (e.g. `ground_temperature` or the inputs of prescribed
-sub-processes) stay at the root and are shared by both tiles. The root
-variables keep their grid-cell meaning (area-weighted over the tiles; see
-[`solve_surface_energy_balance!`](@ref)). The `snow` namespace additionally holds the auxiliary
-`snow_melt_energy_flux`, the surface-melt energy flux per unit snow-covered area in excess of snow-top
-conduction (see [`compute_snow_melt_energy_flux!`](@ref)).
+Variables of the surface energy balance on the snow-covered surface `tile`: its auxiliary variables (its skin
+temperature, fluxes, albedo, and emissivity per unit snow-covered area, as on the snow-free tile by default)
+and the auxiliary `snow_melt_energy_flux`, the surface-melt energy flux per unit snow-covered area in excess
+of snow-top conduction (see [`compute_snow_melt_energy_flux!`](@ref)). The root variables keep their
+grid-cell meaning (area-weighted over the tiles; see [`solve_surface_energy_balance!`](@ref)).
 """
-function variables(seb::SurfaceEnergyBalance, ::AbstractSnow)
-    tile_vars = auxiliary_variables(variables(seb))
+function variables(::SnowCovered, seb::SurfaceEnergyBalance)
     melt_flux = auxiliary(
         :snow_melt_energy_flux,
         Surface(XY()),
         units = u"W/m^2",
         desc = "Surface-melt energy flux per unit snow-covered area in excess of snow-top conduction, positive upward (negative while melting)"
     )
-    return (
-        variables(seb)...,
-        namespace(:snow_free, tile_vars),
-        namespace(:snow, (tile_vars..., melt_flux)),
-    )
+    return (auxiliary_variables(variables(seb))..., melt_flux)
 end
+
+"""
+    $TYPEDSIGNATURES
+
+Variables of the surface energy balance coupled to a `snow` component, which splits each grid cell into a
+snow-free and a snow-covered surface tile: the root variables of `seb` (see the one-argument `variables`),
+followed by the namespaces `snow_free` and `snow` holding the variables of `seb` on each tile (see the
+methods of [`variables`](@ref) with a surface tile). Without snow (`nothing`), these are just the root
+variables of `seb`.
+"""
+variables(seb::SurfaceEnergyBalance, ::AbstractSnow) = (
+    variables(seb)...,
+    namespace(nameof(SnowFree()), variables(SnowFree(), seb)),
+    namespace(nameof(SnowCovered()), variables(SnowCovered(), seb)),
+)
 
 """
     $TYPEDSIGNATURES
@@ -141,6 +146,17 @@ because `PrescribedSurfaceEnergyBalance` is a specialization of `SurfaceEnergyBa
 snow component declares the tiles.
 """
 variables(seb::PrescribedSurfaceEnergyBalance, ::AbstractSnow) = variables(seb)
+
+"""
+    $TYPEDSIGNATURES
+
+With all surface fluxes prescribed, the surface energy balance is not split into tiles, so it has no
+variables on either tile. These methods are needed
+because `PrescribedSurfaceEnergyBalance` is a specialization of `SurfaceEnergyBalance`, whose variables are
+replicated on the tiles otherwise.
+"""
+variables(::SnowFree, ::PrescribedSurfaceEnergyBalance) = ()
+variables(::SnowCovered, ::PrescribedSurfaceEnergyBalance) = ()
 
 # Tile dispatches of the state field accessors (see `get_fields` and `auxiliary_fields` in state_variables.jl)
 
@@ -160,7 +176,7 @@ variables). Tile fields
 shadow root fields of the same name (e.g. `albedo` or `skin_temperature`), so that kernel functions see the
 tile values of the tile variables and the shared root values of everything else.
 """
-@inline function get_fields(state, tile::AbstractSnowTile, components...; except = (;))
+@inline function get_fields(state, tile::AbstractSurfaceTile, components...; except = (;))
     root_fields = get_fields(state, components...; except)
     tile_state = getproperty(state, nameof(tile))
     tile_fields = getfield(tile_state, :auxiliary)
@@ -170,12 +186,19 @@ end
 """
     $TYPEDSIGNATURES
 
-Retrieves all `Field`s corresponding to auxiliary variables defined on the given `components` from the
-namespace `nameof(tile)` of the surface `tile` in `state`, e.g. as the output fields of a
-kernel evaluated on that tile.
+Retrieves the output `Field`s of the given `components` evaluated on the surface `tile`: the auxiliary fields
+of `components` at the root of `state`, merged with the fields of their variables on the tile (see
+[`variables`](@ref) with a surface tile) from the namespace `nameof(tile)`. Tile fields take precedence over
+root fields of the same name, as in [`get_fields`](@ref) with a tile marker, so that the output resolves to
+the tile for the tiled variables and to the root for the variables that do not differ between tiles (e.g. the
+ground evaporation resistance factor).
 """
-@inline auxiliary_fields(state, tile::AbstractSnowTile, components...) =
-    auxiliary_fields(getproperty(state, nameof(tile)), components...)
+@inline function auxiliary_fields(state, tile::AbstractSurfaceTile, components...)
+    root_fields = auxiliary_fields(state, components...)
+    tile_vars = tuplejoin(fastmap(component -> variables(tile, component), components)...)
+    tile_fields = get_fields(getproperty(state, nameof(tile)), tile_vars)
+    return merge(root_fields, tile_fields)
+end
 
 """ $TYPEDSIGNATURES """
 @inline function compute_auxiliary!(
@@ -294,7 +317,6 @@ function solve_surface_energy_balance!(
     # Snow-covered tile; the sublimation is recomputed at its solved skin temperature
     out_snow = merge(
         auxiliary_fields(state, SnowCovered(), seb),
-        (; snow_melt_energy_flux = state.snow.snow_melt_energy_flux),
         auxiliary_fields(state, SnowCovered(), hydrology),
     )
     fields_snow = get_fields(state, SnowCovered(), seb, atmos, hydrology, snow)
@@ -320,20 +342,10 @@ surface hydrology.
 """
 evapotranspiration_out(state, ::Nothing) = (;)
 evapotranspiration_out(state, hydrology::AbstractSurfaceHydrology) = merge(
-    get_fields(state, flux_variables(get_evapotranspiration(hydrology))),
+    get_fields(state, variables(SnowFree(), get_evapotranspiration(hydrology))),
     (; sublimation = state.sublimation),
 )
 
-"""
-    $TYPEDSIGNATURES
-
-Output fields of the snow-covered `tile` that belong to the surface `hydrology`: those of its
-evapotranspiration scheme on the tile, i.e. the per-area sublimation (see the method for an
-[`AbstractEvapotranspiration`](@ref)), or none without surface hydrology.
-"""
-@inline auxiliary_fields(state, tile::SnowCovered, hydrology::AbstractSurfaceHydrology) =
-    auxiliary_fields(state, tile, get_evapotranspiration(hydrology))
-@inline auxiliary_fields(state, ::SnowCovered, ::Nothing) = (;)
 
 """
     $TYPEDSIGNATURES
@@ -411,7 +423,7 @@ from the snowpack on the snow-covered tile).
 """
 @propagate_inbounds function compute_surface_energy_fluxes!(
         out, i, j, grid, fields,
-        tile::AbstractSnowTile,
+        tile::AbstractSurfaceTile,
         seb::SurfaceEnergyBalance,
         constants::PhysicalConstants,
         atmos::AbstractAtmosphere,

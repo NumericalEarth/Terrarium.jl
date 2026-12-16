@@ -144,7 +144,7 @@ end
     $TYPEDSIGNATURES
 
 Compute the conductive ground heat flux of the grid cell without snow from the current `skin_temperature` and
-`ground_temperature`, i.e. that of the snow-free tile (see the method for an [`AbstractSnowTile`](@ref)).
+`ground_temperature`, i.e. that of the snow-free tile (see the method for an [`AbstractSurfaceTile`](@ref)).
 """
 @propagate_inbounds compute_ground_heat_flux(
     i, j, grid, fields,
@@ -169,7 +169,7 @@ stored in the `ground_heat_flux` of the tile.
 """
 @propagate_inbounds function compute_ground_heat_flux(
         i, j, grid, fields,
-        tile::AbstractSnowTile,
+        tile::AbstractSurfaceTile,
         ::DiagnosedGroundHeatFlux,
         skinT::ImplicitSkinTemperature,
         ::AbstractSurfaceEnergyBalance,
@@ -189,7 +189,7 @@ tile, `G₀ = R_net + H + LE`, as for the grid cell without snow.
 """
 @propagate_inbounds compute_ground_heat_flux(
     i, j, grid, fields,
-    ::AbstractSnowTile,
+    ::AbstractSurfaceTile,
     ghf::DiagnosedGroundHeatFlux,
     skinT::PrescribedSkinTemperature,
     seb::AbstractSurfaceEnergyBalance,
@@ -205,7 +205,7 @@ the auxiliary output field `out` of the tile.
 """
 @propagate_inbounds function compute_ground_heat_flux!(
         out, i, j, grid, fields,
-        tile::AbstractSnowTile,
+        tile::AbstractSurfaceTile,
         ghf::DiagnosedGroundHeatFlux,
         skinT::AbstractSkinTemperature,
         seb::AbstractSurfaceEnergyBalance,
@@ -222,7 +222,7 @@ end
 The prescribed ground heat flux is an input field shared by both surface tiles, so the tile kernels leave
 it untouched.
 """
-@propagate_inbounds compute_ground_heat_flux!(out, i, j, grid, fields, ::AbstractSnowTile, ::PrescribedGroundHeatFlux, args...) = nothing
+@propagate_inbounds compute_ground_heat_flux!(out, i, j, grid, fields, ::AbstractSurfaceTile, ::PrescribedGroundHeatFlux, args...) = nothing
 
 """
     $TYPEDSIGNATURES

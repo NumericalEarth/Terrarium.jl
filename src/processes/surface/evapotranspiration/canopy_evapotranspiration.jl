@@ -75,11 +75,10 @@ end
 # Top-level interface methods
 
 variables(evapotranspiration::PALADYNCanopyEvapotranspiration{NF}) where {NF} = (
-    resistance_factor_variables(evapotranspiration)...,
-    # Partitioned humidity fluxes (skin-driven terms refreshed from the converged skin temperature by the finalize pass)
-    auxiliary(:evaporation_canopy, Canopy(XY()); desc = "Canopy evaporation flux in meters liquid water height", units = u"m/s"),
-    auxiliary(:evaporation_ground, Ground(XY()), units = u"m/s", desc = "Ground evaporation flux in meters liquid water height"),
-    auxiliary(:transpiration, Canopy(XY()), units = u"m/s", desc = "Transpiration evaporation flux in meters liquid water height"),
+    # Ground evaporation resistance factor β, the only vapor conductance factor that depends on the soil; it does not differ between tiles
+    auxiliary(:ground_evaporation_resistance_factor, Ground(XY()); desc = "Ground evaporation resistance factor"),
+    # Grid-cell values of the fluxes of the snow-free tile
+    variables(SnowFree(), evapotranspiration)...,
     input(:skin_temperature, Surface(XY()); units = u"°C", desc = "Skin temperature"),
     input(:ground_temperature, Ground(Top(z = Center())); default = NF(1), units = u"°C", desc = "Ground surface temperature"),
     # Factors of the vapor conductances, evaluated with the aerodynamic resistance at the skin temperature
@@ -88,10 +87,18 @@ variables(evapotranspiration::PALADYNCanopyEvapotranspiration{NF}) where {NF} = 
     input(:stem_area_index, Canopy(XY()); units = u"m^2/m^2", desc = "Stem Area Index"),
 )
 
-""" $TYPEDSIGNATURES """
-resistance_factor_variables(::PALADYNCanopyEvapotranspiration) = (
-    # Ground evaporation resistance factor β, the only vapor conductance factor that depends on the soil
-    auxiliary(:ground_evaporation_resistance_factor, Ground(XY()); desc = "Ground evaporation resistance factor"),
+"""
+    $TYPEDSIGNATURES
+
+Variables of the PALADYN canopy evapotranspiration on the snow-free surface `tile`: the partitioned humidity
+fluxes per unit snow-free area. The ground evaporation resistance factor does not differ between tiles and
+stays at the root.
+"""
+variables(::SnowFree, ::PALADYNCanopyEvapotranspiration) = (
+    # Partitioned humidity fluxes (skin-driven terms refreshed from the converged skin temperature by the finalize pass)
+    auxiliary(:evaporation_canopy, Canopy(XY()); desc = "Canopy evaporation flux in meters liquid water height", units = u"m/s"),
+    auxiliary(:evaporation_ground, Ground(XY()), units = u"m/s", desc = "Ground evaporation flux in meters liquid water height"),
+    auxiliary(:transpiration, Canopy(XY()), units = u"m/s", desc = "Transpiration evaporation flux in meters liquid water height"),
 )
 
 """

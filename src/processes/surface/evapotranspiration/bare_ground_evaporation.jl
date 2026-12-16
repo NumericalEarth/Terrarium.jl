@@ -52,15 +52,21 @@ Total evapotranspiration flux (m/s liquid water) stored in `fields`, i.e. the gr
 # Top-level interface methods
 
 variables(evaporation::BareGroundEvaporation) = (
-    resistance_factor_variables(evaporation)...,
-    auxiliary(:evaporation_ground, Ground(XY()), units = u"m/s", desc = "Ground evaporation flux in meters liquid water height"),
+    # Ground evaporation resistance factor β of the vapor conductance β/rₐ; it does not differ between tiles
+    auxiliary(:ground_evaporation_resistance_factor, Ground(XY()), desc = "Ground evaporation resistance factor"),
+    # Grid-cell values of the fluxes of the snow-free tile
+    variables(SnowFree(), evaporation)...,
     input(:skin_temperature, Surface(XY()), units = u"°C", desc = "Skin temperature of the surface"),
 )
 
-""" $TYPEDSIGNATURES """
-resistance_factor_variables(::BareGroundEvaporation) = (
-    # Ground evaporation resistance factor β of the vapor conductance β/rₐ
-    auxiliary(:ground_evaporation_resistance_factor, Ground(XY()), desc = "Ground evaporation resistance factor"),
+"""
+    $TYPEDSIGNATURES
+
+Variables of bare ground evaporation on the snow-free surface `tile`: the ground evaporation flux per unit
+snow-free area. The ground evaporation resistance factor does not differ between tiles and stays at the root.
+"""
+variables(::SnowFree, ::BareGroundEvaporation) = (
+    auxiliary(:evaporation_ground, Ground(XY()), units = u"m/s", desc = "Ground evaporation flux in meters liquid water height"),
 )
 
 """ $TYPEDSIGNATURES """

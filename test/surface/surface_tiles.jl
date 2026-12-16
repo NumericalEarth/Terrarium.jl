@@ -7,7 +7,7 @@ using Terrarium: InputVariable, Namespace, varname
 root_variables(vars::Tuple) = filter(var -> !isa(var, Namespace), vars)
 variable_namespaces(vars::Tuple) = filter(var -> isa(var, Namespace), vars)
 
-@testset "Surface tiles: variables(seb, snow)" begin
+@testset "Surface tiles: root and tile variables of the SEB" begin
     NF = Float64
     seb = SurfaceEnergyBalance(NF)
     snow = SingleLayerSnow(NF)
@@ -40,6 +40,39 @@ variable_namespaces(vars::Tuple) = filter(var -> isa(var, Namespace), vars)
     prescribed_seb = PrescribedSurfaceEnergyBalance(NF)
     @test Terrarium.variables(prescribed_seb, snow) == Terrarium.variables(prescribed_seb)
     @test isempty(variable_namespaces(Terrarium.variables(prescribed_seb, snow)))
+end
+
+@testset "Surface tiles: LandModel root and tile variables" begin
+    NF = Float64
+    grid = ColumnGrid(CPU(), NF, ExponentialSpacing(Δz_max = 1.0, N = 20))
+    soil = SoilEnergyWaterCarbon(NF; hydrology = SoilHydrology(NF, RichardsEq()))
+    configurations = (
+        (; vegetation = nothing),
+        (;),
+        (; vegetation = nothing, surface_energy_balance = PrescribedSurfaceEnergyBalance(NF)),
+    )
+    for kwargs in configurations
+        model = LandModel(grid; soil, snow = SingleLayerSnow(NF), kwargs...)
+        seb, hydrology = model.surface_energy_balance, model.surface_hydrology
+        vars = Terrarium.variables(model)
+        # The root holds the variables of the processes
+        root_names = map(varname, root_variables(vars))
+        for var in (Terrarium.variables(seb)..., Terrarium.variables(hydrology)...)
+            @test varname(var) ∈ root_names
+        end
+        # Each tile namespace holds the variables of the processes on that tile
+        for tile in (SnowFree(), SnowCovered())
+            expected = map(varname, (Terrarium.variables(tile, seb)..., Terrarium.variables(tile, hydrology)...))
+            namespaces = filter(var -> isa(var, Namespace) && varname(var) == nameof(tile), vars)
+            @test map(varname, Terrarium.tuplejoin(map(Terrarium.variables, namespaces)...)) == expected
+            @test all(var -> isa(var, Terrarium.AuxiliaryVariable), Terrarium.variables(tile, seb))
+        end
+    end
+    # The ground evaporation resistance factor is at the root only
+    evtr = PALADYNCanopyEvapotranspiration(NF)
+    @test :ground_evaporation_resistance_factor ∈ map(varname, Terrarium.variables(evtr))
+    @test :ground_evaporation_resistance_factor ∉ map(varname, Terrarium.variables(SnowFree(), evtr))
+    @test map(varname, Terrarium.variables(SnowCovered(), evtr)) == (:sublimation,)
 end
 
 @testset "Surface tiles: LandModel state" begin
@@ -116,7 +149,7 @@ end
         # The prescribed SEB is not tiled, but the evapotranspiration is still split into the snow-free tile,
         # so the tile namespaces hold only the evapotranspiration variables and the snow tile sublimation
         evtr = Terrarium.get_evapotranspiration(model.surface_hydrology)
-        evtr_names = map(varname, Terrarium.flux_variables(evtr))
+        evtr_names = map(varname, Terrarium.variables(SnowFree(), evtr))
         tile_namespaces = filter(var -> isa(var, Namespace) && varname(var) ∈ (:snow, :snow_free), Terrarium.variables(model))
         @test map(varname, tile_namespaces) == (:snow_free, :snow)
         @test map(varname, Terrarium.variables(tile_namespaces[1])) == evtr_names

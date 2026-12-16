@@ -185,23 +185,26 @@ end
     @test isfinite(value(state_nosnow.latent_heat_flux))
 end
 
-@testset "Tiled evapotranspiration: variables(evtr, snow)" begin
+@testset "Tiled evapotranspiration: root and tile variables" begin
     NF = Float64
     snow = SingleLayerSnow(NF)
     for evtr in (BareGroundEvaporation(NF), PALADYNCanopyEvapotranspiration(NF))
-        @test Terrarium.variables(evtr, nothing) == Terrarium.variables(evtr)
-        vars = Terrarium.variables(evtr, snow)
+        # the surface hydrology declares the tile namespaces of its evapotranspiration
+        hydrology = SurfaceHydrology(NF; evapotranspiration = evtr)
+        @test Terrarium.variables(hydrology, nothing) == Terrarium.variables(hydrology)
+        vars = Terrarium.variables(hydrology, snow)
         namespaces = filter(var -> isa(var, Terrarium.Namespace), vars)
         @test map(Terrarium.varname, namespaces) == (:snow_free, :snow)
         # the root keeps all variables of the scheme, including the grid-cell flux means
         root_names = map(Terrarium.varname, filter(var -> !isa(var, Terrarium.Namespace), vars))
-        @test root_names == map(Terrarium.varname, Terrarium.variables(evtr))
+        @test root_names == map(Terrarium.varname, Terrarium.variables(hydrology))
+        @test all(name -> name ∈ root_names, map(Terrarium.varname, Terrarium.variables(evtr)))
         @test :evaporation_ground ∈ root_names
         # no inputs in the namespaces; the snow-free tile replicates the fluxes, the snow tile holds the sublimation
         for ns in namespaces
             @test !any(var -> isa(var, Terrarium.InputVariable), Terrarium.variables(ns))
         end
-        @test map(Terrarium.varname, Terrarium.variables(namespaces[1])) == map(Terrarium.varname, Terrarium.flux_variables(evtr))
+        @test map(Terrarium.varname, Terrarium.variables(namespaces[1])) == map(Terrarium.varname, Terrarium.variables(SnowFree(), evtr))
         @test map(Terrarium.varname, Terrarium.variables(namespaces[2])) == (:sublimation,)
     end
 end
