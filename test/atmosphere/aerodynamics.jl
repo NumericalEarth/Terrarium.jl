@@ -148,13 +148,17 @@ end
     nostable = NoStableCorrection(NF)
     inv_stable = InverseLinearStableFunction(NF; stable_factor = 3)
     quad_stable = QuadraticCutoffStableFunction(NF)
+    louis_unstable = LouisUnstableFunction(NF)
+    louis_stable = LouisStableFunction(NF)
     Cₕₙ = 3.0e-3
+    # reference height, roughness length for momentum, and von Kármán constant of the Louis unstable form
+    z, z₀ₘ, κ = 10.0, 0.01, 0.4
 
     @testset "neutral and stable side" begin
-        for unstable in (sqrt_unstable, lin_unstable)
-            @test Terrarium.unstable_factor(unstable, 0.0, Cₕₙ) == 1
+        for unstable in (sqrt_unstable, lin_unstable, louis_unstable)
+            @test Terrarium.unstable_factor(unstable, 0.0, Cₕₙ, z, z₀ₘ, κ) == 1
         end
-        for stable in (nostable, inv_stable, quad_stable)
+        for stable in (nostable, inv_stable, quad_stable, louis_stable)
             @test Terrarium.stable_factor(stable, 0.0) == 1
         end
         # no stable correction: factor of one for any Ri > 0
@@ -173,18 +177,24 @@ end
         @test Terrarium.stable_factor(quad_stable, 5.0) ≈ 0.25
         @test Terrarium.stable_factor(quad_stable, 10.0) == 0
         @test Terrarium.stable_factor(quad_stable, 25.0) == 0
+        # Louis et al. (1982), Eqs. (111) and (113) of Beljaars (1992) with b = c = d = 5, evaluated by hand:
+        # C = 3bc κ² √(1 + z/z₀ₘ) / ln(1 + z/z₀ₘ)² = 7.9542 for z = 10 m, z₀ₘ = 0.01 m, κ = 0.4
+        @test Terrarium.unstable_factor(louis_unstable, -1.0, Cₕₙ, z, z₀ₘ, κ) ≈ 2.675183916331304 rtol = 1.0e-12
+        @test Terrarium.stable_factor(louis_stable, 1.0) ≈ 0.02649543820737411 rtol = 1.0e-12
+        # the long tail never vanishes, unlike the quadratic cutoff
+        @test Terrarium.stable_factor(louis_stable, 1.0e3) > 0
     end
 
     @testset "monotonic in Ri over both signs" begin
         Ri_range = -20.0:0.25:30.0
-        for unstable in (sqrt_unstable, lin_unstable), stable in (nostable, inv_stable, quad_stable)
+        for unstable in (sqrt_unstable, lin_unstable, louis_unstable), stable in (nostable, inv_stable, quad_stable, louis_stable)
             F = map(Ri_range) do Ri
-                Fᵤ = Terrarium.unstable_factor(unstable, min(Ri, 0.0), Cₕₙ)
+                Fᵤ = Terrarium.unstable_factor(unstable, min(Ri, 0.0), Cₕₙ, z, z₀ₘ, κ)
                 Fₛ = Terrarium.stable_factor(stable, max(Ri, 0.0))
                 Fᵤ * Fₛ
             end
             stability_function = PiecewiseStabilityFunction(Float64; unstable, stable)
-            @test map(Ri -> Terrarium.stability_factor(stability_function, Ri, Cₕₙ), Ri_range) == F
+            @test map(Ri -> Terrarium.stability_factor(stability_function, Ri, Cₕₙ, z, z₀ₘ, κ), Ri_range) == F
             @test all(isfinite, F)
             @test all(diff(F) .<= 0)
             @test all(>=(0), F)
@@ -193,8 +203,8 @@ end
 end
 
 @testset "BulkRichardsonAerodynamics: finiteness and positivity" begin
-    for NF in (Float32, Float64), unstable in (SquareRootUnstableFunction(NF), LinearUnstableFunction(NF))
-        for stable in (NoStableCorrection(NF), InverseLinearStableFunction(NF; stable_factor = NF(5)), QuadraticCutoffStableFunction(NF))
+    for NF in (Float32, Float64), unstable in (SquareRootUnstableFunction(NF), LinearUnstableFunction(NF), LouisUnstableFunction(NF))
+        for stable in (NoStableCorrection(NF), InverseLinearStableFunction(NF; stable_factor = NF(5)), QuadraticCutoffStableFunction(NF), LouisStableFunction(NF))
             aerodynamics = BulkRichardsonAerodynamics(NF; stability_function = PiecewiseStabilityFunction(NF; unstable, stable))
             for ΔT in (NF(-60), NF(60))
                 setup = build_aerodynamics_test_state(
@@ -205,10 +215,9 @@ end
                 Cₕ = drag_coefficient_at(setup)
                 rₐ = resistance_at(setup)
                 @test isfinite(Ri)
-                @test isfinite(Cₕ) && Cₕ >= 0
-                @test rₐ > 0
-                # only the quadratic cutoff gives an infinite resistance, and only beyond the cutoff
-                @test isfinite(rₐ) || (stable isa QuadraticCutoffStableFunction && Ri >= stable.critical_richardson_number)
+                @test isfinite(Cₕ) && Cₕ >= aerodynamics.minimum_exchange_coefficient
+                # the floor on the exchange coefficient keeps the resistance finite, also beyond the quadratic cutoff
+                @test isfinite(rₐ) && rₐ > 0
             end
         end
     end
@@ -217,7 +226,12 @@ end
 @testset "InverseLinearStableFunction: saturation of the sensible heat flux" begin
     NF = Float64
     fₛ = 3.0
-    aerodynamics = BulkRichardsonAerodynamics(NF; stability_function = PiecewiseStabilityFunction(NF; stable = InverseLinearStableFunction(NF; stable_factor = fₛ)))
+    # without the floor on the exchange coefficient, which the largest temperature differences would reach
+    aerodynamics = BulkRichardsonAerodynamics(
+        NF;
+        stability_function = PiecewiseStabilityFunction(NF; stable = InverseLinearStableFunction(NF; stable_factor = fₛ)),
+        minimum_exchange_coefficient = 0,
+    )
     Vₐ = 2.0
     Tₐ = 5.0
     ΔTs = [1.0, 5.0, 20.0, 100.0, 1.0e3, 1.0e4, 1.0e5]
@@ -243,15 +257,55 @@ end
 
 @testset "QuadraticCutoffStableFunction: beyond the cutoff" begin
     NF = Float64
-    aerodynamics = BulkRichardsonAerodynamics(NF; stability_function = PiecewiseStabilityFunction(NF; stable = QuadraticCutoffStableFunction(NF)))
-    setup = build_aerodynamics_test_state(NF, aerodynamics; air_temperature = 10.0, skin_temperature = 0.0, windspeed = 0.5)
+    stability_function = PiecewiseStabilityFunction(NF; stable = QuadraticCutoffStableFunction(NF))
+    kwargs = (air_temperature = 10.0, skin_temperature = 0.0, windspeed = 0.5)
+    # with the default floor, the exchange coefficient drops to its minimum and the flux stays finite and downward
+    aerodynamics = BulkRichardsonAerodynamics(NF; stability_function)
+    setup = build_aerodynamics_test_state(NF, aerodynamics; kwargs...)
     @test richardson_at(setup) > 10
-    @test drag_coefficient_at(setup) == 0
-    @test isinf(resistance_at(setup))
-    @test sensible_heat_flux_at(setup) == 0
+    @test drag_coefficient_at(setup) == aerodynamics.minimum_exchange_coefficient == 1.0e-5
+    @test isfinite(resistance_at(setup))
+    @test sensible_heat_flux_at(setup) < 0
     (; grid, state, atmosphere, constants, seb) = setup
     LE = Terrarium.compute_latent_heat_flux(1, 1, grid, state, seb.turbulent_fluxes, seb.skin_temperature, constants, atmosphere)
     @test isfinite(LE)
+    # without the floor, the surface decouples
+    setup = build_aerodynamics_test_state(NF, BulkRichardsonAerodynamics(NF; stability_function, minimum_exchange_coefficient = 0); kwargs...)
+    @test drag_coefficient_at(setup) == 0
+    @test isinf(resistance_at(setup))
+    @test sensible_heat_flux_at(setup) == 0
+end
+
+@testset "BulkRichardsonAerodynamics: floor on the exchange coefficient" begin
+    NF = Float64
+    # the floor does not change the exchange coefficient where it is above it
+    kwargs = (air_temperature = 0.0, skin_temperature = 5.0, windspeed = 3.0)
+    Cₕ = drag_coefficient_at(build_aerodynamics_test_state(NF, BulkRichardsonAerodynamics(NF); kwargs...))
+    Cₕ_nofloor = drag_coefficient_at(build_aerodynamics_test_state(NF, BulkRichardsonAerodynamics(NF; minimum_exchange_coefficient = 0); kwargs...))
+    @test Cₕ == Cₕ_nofloor
+    @test Cₕ > 1.0e-5
+    # a larger floor bounds a strongly stable exchange coefficient from below
+    stability_function = PiecewiseStabilityFunction(NF; stable = LouisStableFunction(NF))
+    stable_kwargs = (air_temperature = 10.0, skin_temperature = 0.0, windspeed = 0.5)
+    Cₕ_louis = drag_coefficient_at(build_aerodynamics_test_state(NF, BulkRichardsonAerodynamics(NF; stability_function, minimum_exchange_coefficient = 0); stable_kwargs...))
+    @test 0 < Cₕ_louis < 1.0e-4
+    @test drag_coefficient_at(build_aerodynamics_test_state(NF, BulkRichardsonAerodynamics(NF; stability_function, minimum_exchange_coefficient = 1.0e-4); stable_kwargs...)) == 1.0e-4
+end
+
+@testset "LouisUnstableFunction: free-convection limit" begin
+    NF = Float64
+    # under strong instability, Cₕ V approaches a value independent of the wind speed V for the Louis form, but
+    # grows as 1/V for the linear form
+    exchange(unstable, V) = V * drag_coefficient_at(
+        build_aerodynamics_test_state(
+            NF, BulkRichardsonAerodynamics(NF; stability_function = PiecewiseStabilityFunction(NF; unstable));
+            air_temperature = 0.0, skin_temperature = 10.0, windspeed = V,
+        )
+    )
+    louis = LouisUnstableFunction(NF)
+    linear = LinearUnstableFunction(NF)
+    @test exchange(louis, 0.2) / exchange(louis, 0.4) ≈ 1 rtol = 0.1
+    @test exchange(linear, 0.2) / exchange(linear, 0.4) ≈ 2 rtol = 0.1
 end
 
 @testset "BulkRichardsonAerodynamics: stable stratification reduces the flux" begin

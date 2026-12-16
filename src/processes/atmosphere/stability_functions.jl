@@ -80,6 +80,83 @@ end
 LinearUnstableFunction(::Type{NF}; kwargs...) where {NF} = LinearUnstableFunction{NF}(; kwargs...)
 
 """
+    $TYPEDSIGNATURES
+
+Unstable stability factor `Fᵤ ≥ 1` for `x = min(Ri, 0)`, the unstable part of the bulk Richardson number,
+the neutral exchange coefficient `Cₕₙ`, the reference height `z` (m), the roughness length for momentum `z₀ₘ`
+(m), and the von Kármán constant `κ`; only the [`LouisUnstableFunction`](@ref) uses the last three. The square
+roots are guarded so that their derivatives are finite at `x = 0` (otherwise `∞ ⋅ 0` gives NaN adjoints).
+"""
+@inline function unstable_factor(unstable::SquareRootUnstableFunction, x, Cₕₙ, args...)
+    b = unstable.unstable_coefficient
+    arg = -Cₕₙ * x
+    is_unstable = arg > zero(arg)
+    safe_arg = ifelse(is_unstable, arg, one(arg))
+    root = ifelse(is_unstable, sqrt(safe_arg), zero(arg))
+    Fᵤ = 1 + b * root
+    return Fᵤ
+end
+
+@inline function unstable_factor(unstable::LinearUnstableFunction, x, Cₕₙ, args...)
+    fᵤ = unstable.unstable_factor
+    Fᵤ = 1 - fᵤ * x
+    return Fᵤ
+end
+
+"""
+    $TYPEDEF
+
+Unstable branch of a [`PiecewiseStabilityFunction`](@ref) with the form of Louis et al. (1982) for heat,
+
+```math
+F_u = 1 - \\frac{3 b\\, Ri}{1 + C \\sqrt{-Ri}}, \\qquad
+C = 3 b c \\frac{\\kappa^2 \\sqrt{1 + z / z_{0m}}}{[\\ln(1 + z / z_{0m})]^2}
+```
+
+for the bulk Richardson number `Ri < 0`, the reference height `z` of the atmosphere, the roughness length for
+momentum `z₀ₘ`, and the von Kármán constant `κ`, as stated in Eq. (111) of
+[beljaarsParametrizationPlanetaryBoundary1992](@cite), which gives the functions of
+[louisShortHistoryPBL1982](@cite) used operationally at ECMWF since December 1981, with `b = c = 5`. The
+logarithm uses `1 + z/z₀ₘ` as published, unlike the capped height of
+[`compute_neutral_exchange_coefficient`](@ref). For large `|Ri|`, `Fᵤ ≈ 3b √|Ri| / C ∝ 1/V`, so the exchange
+`Cₕ V` tends to a free-convection limit that does not depend on the wind speed `V`.
+
+The constants were fitted for the bulk Richardson number between the surface and the lowest level of the
+ECMWF model, not for the reference height of the forcing used here. They are not rescaled and may need to be
+recalibrated, like the parameters of the other stability functions.
+
+Properties:
+$FIELDS
+
+# References
+* [louisShortHistoryPBL1982](@cite) Louis, Tiedtke and Geleyn, ECMWF Workshop on Planetary Boundary Layer Parameterization (1982)
+* [louisParametricModelVertical1979](@cite) Louis, Boundary-Layer Meteorology (1979)
+* [beljaarsParametrizationPlanetaryBoundary1992](@cite) Beljaars, ECMWF Meteorological Training Course Lecture Series (1992)
+"""
+@parameterized @kwdef struct LouisUnstableFunction{NF} <: AbstractUnstableFunction{NF}
+    "Coefficient `b` of the stability function (dimensionless)"
+    @param b::NF = 5 (bounds = Positive,)
+
+    "Coefficient `c` of the stability function (dimensionless)"
+    @param c::NF = 5 (bounds = Positive,)
+end
+
+LouisUnstableFunction(::Type{NF}; kwargs...) where {NF} = LouisUnstableFunction{NF}(; kwargs...)
+
+@inline function unstable_factor(unstable::LouisUnstableFunction, x, Cₕₙ, z, z₀ₘ, κ)
+    b = unstable.b
+    c = unstable.c
+    ζ = 1 + z / z₀ₘ
+    C = 3 * b * c * κ^2 * sqrt(ζ) / log(ζ)^2
+    arg = -x
+    is_unstable = arg > zero(arg)
+    safe_arg = ifelse(is_unstable, arg, one(arg))
+    root = ifelse(is_unstable, sqrt(safe_arg), zero(arg))
+    Fᵤ = 1 - 3 * b * x / (1 + C * root)
+    return Fᵤ
+end
+
+"""
     $TYPEDEF
 
 Stable branch of a [`PiecewiseStabilityFunction`](@ref) without any stable correction, `Fₛ = 1`. This
@@ -132,13 +209,12 @@ F_s = \\left(1 - \\frac{\\min(Ri, Ri_c)}{Ri_c}\\right)^2
 ```
 
 for the bulk Richardson number `Ri ≥ 0` and the critical bulk Richardson number `Ri_c`. This is the stable
-factor of the `BulkRichardsonDrag` of SpeedyWeather.jl, which follows [friersonGrayRadiationAquaplanetMoist2006](@cite). For `Ri ≥ Ri_c` the factor is zero, so the exchange coefficient vanishes and the aerodynamic
-resistance is infinite. The default `Ri_c = 10` is the value of SpeedyWeather's `BulkRichardsonDrag`, where
-it refers to the Richardson number at the height of the lowest model level, which varies between grid cells,
-with virtual temperatures. `Ri` here is proportional to the reference height of the atmosphere, so the
-equivalent value would scale with the ratio of the two heights; since SpeedyWeather's height is not a single
-number, the default is not rescaled. `Ri_c` is empirical and may need to be recalibrated for other forcing
-reference heights.
+factor of the `BulkRichardsonDrag` of SpeedyWeather.jl, which follows [friersonGrayRadiationAquaplanetMoist2006](@cite).
+For `Ri ≥ Ri_c` the factor is zero, so the exchange coefficient vanishes and the aerodynamic resistance is infinite.
+The default `Ri_c = 10` is the value of SpeedyWeather's `BulkRichardsonDrag`, where it refers to the Richardson number
+at the height of the lowest model level, which varies between grid cells, with virtual temperatures.
+`Ri` here is proportional to the reference height of the atmosphere, so the equivalent value would scale with the ratio
+of the two heights. `Ri_c` is empirical and may need to be recalibrated for other forcing reference heights.
 
 Properties:
 $FIELDS
@@ -156,29 +232,6 @@ QuadraticCutoffStableFunction(::Type{NF}; kwargs...) where {NF} = QuadraticCutof
 """
     $TYPEDSIGNATURES
 
-Unstable stability factor `Fᵤ ≥ 1` for `x = min(Ri, 0)`, the unstable part of the bulk Richardson number,
-and the neutral exchange coefficient `Cₕₙ`. The square root of the [`SquareRootUnstableFunction`](@ref) is
-guarded so that its derivative is finite at `x = 0` (otherwise `∞ ⋅ 0` gives NaN adjoints).
-"""
-@inline function unstable_factor(unstable::SquareRootUnstableFunction, x, Cₕₙ)
-    b = unstable.unstable_coefficient
-    arg = -Cₕₙ * x
-    is_unstable = arg > zero(arg)
-    safe_arg = ifelse(is_unstable, arg, one(arg))
-    root = ifelse(is_unstable, sqrt(safe_arg), zero(arg))
-    Fᵤ = 1 + b * root
-    return Fᵤ
-end
-
-@inline function unstable_factor(unstable::LinearUnstableFunction, x, Cₕₙ)
-    fᵤ = unstable.unstable_factor
-    Fᵤ = 1 - fᵤ * x
-    return Fᵤ
-end
-
-"""
-    $TYPEDSIGNATURES
-
 Stable stability factor `Fₛ` for `y = max(Ri, 0)`, the stable part of the bulk Richardson number.
 """
 @inline stable_factor(::NoStableCorrection, y) = one(y)
@@ -191,9 +244,54 @@ end
 
 @inline function stable_factor(stable::QuadraticCutoffStableFunction, y)
     Ri_c = stable.critical_richardson_number
-    y_capped = min(y, Ri_c)
-    r = y_capped / Ri_c
+    ŷ = min(y, Ri_c)
+    r = ŷ / Ri_c
     Fₛ = (1 - r)^2
+    return Fₛ
+end
+
+"""
+    $TYPEDEF
+
+Stable branch of a [`PiecewiseStabilityFunction`](@ref) with the long-tail form of Louis et al. (1982) for
+heat,
+
+```math
+F_s = \\frac{1}{1 + 3 b\\, Ri \\sqrt{1 + d\\, Ri}}
+```
+
+for the bulk Richardson number `Ri ≥ 0`, as stated in Eq. (113) of
+[beljaarsParametrizationPlanetaryBoundary1992](@cite), which gives the functions of
+[louisShortHistoryPBL1982](@cite) used operationally at ECMWF since December 1981, with `b = d = 5`. The same
+function is used by SpeedyWeather.jl's `BulkRichardsonDiffusion` for the gradient Richardson number between
+model layers. Unlike [`QuadraticCutoffStableFunction`](@ref), it never vanishes, so the surface stays coupled
+to the atmosphere at any `Ri`.
+
+The constants were fitted for the bulk Richardson number between the surface and the lowest level of the
+ECMWF model, not for the reference height of the forcing used here. They are not rescaled and may need to be
+recalibrated, like the parameters of the other stability functions.
+
+Properties:
+$FIELDS
+
+# References
+* [louisShortHistoryPBL1982](@cite) Louis, Tiedtke and Geleyn, ECMWF Workshop on Planetary Boundary Layer Parameterization (1982)
+* [beljaarsParametrizationPlanetaryBoundary1992](@cite) Beljaars, ECMWF Meteorological Training Course Lecture Series (1992)
+"""
+@parameterized @kwdef struct LouisStableFunction{NF} <: AbstractStableFunction{NF}
+    "Coefficient `b` of the stability function (dimensionless)"
+    @param b::NF = 5 (bounds = Positive,)
+
+    "Coefficient `d` of the stability function (dimensionless)"
+    @param d::NF = 5 (bounds = Positive,)
+end
+
+LouisStableFunction(::Type{NF}; kwargs...) where {NF} = LouisStableFunction{NF}(; kwargs...)
+
+@inline function stable_factor(stable::LouisStableFunction, y)
+    b = stable.b
+    d = stable.d
+    Fₛ = 1 / (1 + 3 * b * y * sqrt(1 + d * y))
     return Fₛ
 end
 
@@ -207,9 +305,9 @@ number `Ri`, with independent unstable and stable branches,
 F(Ri, C_{hn}) = F_u(\\min(Ri, 0), C_{hn}) F_s(\\max(Ri, 0)),
 ```
 
-so that any unstable form ([`SquareRootUnstableFunction`](@ref), [`LinearUnstableFunction`](@ref)) can be
-combined with any stable form ([`NoStableCorrection`](@ref), [`InverseLinearStableFunction`](@ref),
-[`QuadraticCutoffStableFunction`](@ref)). Evaluating each branch at `min(Ri, 0)` or `max(Ri, 0)` gives
+so that any unstable form ([`SquareRootUnstableFunction`](@ref), [`LinearUnstableFunction`](@ref),
+[`LouisUnstableFunction`](@ref)) can be combined with any stable form ([`NoStableCorrection`](@ref),
+[`InverseLinearStableFunction`](@ref), [`QuadraticCutoffStableFunction`](@ref), [`LouisStableFunction`](@ref)). Evaluating each branch at `min(Ri, 0)` or `max(Ri, 0)` gives
 `Fᵤ = 1` for stable and `Fₛ = 1` for unstable stratification without branching. The defaults follow PALADYN
 ([willeitPALADYNV10Comprehensive2016](@cite)): Eq. (28) on the unstable side and no stable correction.
 
@@ -242,14 +340,15 @@ end
 """
     $TYPEDSIGNATURES
 
-Stability factor `F = Fᵤ Fₛ` of the [`PiecewiseStabilityFunction`](@ref) for the bulk Richardson number `Ri`
-and the neutral exchange coefficient `Cₕₙ`, from the unstable factor at `x = min(Ri, 0)` and the stable factor
-at `y = max(Ri, 0)`.
+Stability factor `F = Fᵤ Fₛ` of the [`PiecewiseStabilityFunction`](@ref) for the bulk Richardson number `Ri`,
+the neutral exchange coefficient `Cₕₙ`, the reference height `z` (m), the roughness length for momentum `z₀ₘ`
+(m), and the von Kármán constant `κ`, from the unstable factor at `x = min(Ri, 0)` and the stable factor at
+`y = max(Ri, 0)` (see [`unstable_factor`](@ref) and [`stable_factor`](@ref)).
 """
-@inline function stability_factor(stability_function::PiecewiseStabilityFunction, Ri, Cₕₙ)
+@inline function stability_factor(stability_function::PiecewiseStabilityFunction, Ri, Cₕₙ, z, z₀ₘ, κ)
     x = min(Ri, zero(Ri))
     y = max(Ri, zero(Ri))
-    Fᵤ = unstable_factor(stability_function.unstable, x, Cₕₙ)
+    Fᵤ = unstable_factor(stability_function.unstable, x, Cₕₙ, z, z₀ₘ, κ)
     Fₛ = stable_factor(stability_function.stable, y)
     F = Fᵤ * Fₛ
     return F

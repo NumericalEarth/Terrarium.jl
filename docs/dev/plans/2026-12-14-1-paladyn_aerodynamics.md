@@ -1,6 +1,6 @@
 # Prescribed and stability-dependent aerodynamic resistance following PALADYN
 
-> Status: **in progress**. Phase 1 and Revisions 1–3 committed (21891bd3b); Revision 4 (vapor conductances implicit in the skin temperature) committed (d01ecfc7d); Revision 5 (root and per-tile variable declarations) implemented, uncommitted.
+> Status: **in progress**. Phase 1 and Revisions 1–5 committed (latest 64c65473f); Revision 6 implemented, uncommitted.
 
 Date of initial draft: 2026-12-14
 
@@ -695,3 +695,53 @@ Testing:
 Documentation: the surface energy balance and evapotranspiration pages describe the root and per-tile declarations and list the new methods.
 
 Future work (not in this revision): nested tiles by wrapping, e.g. `SnowCovered(Vegetated())`, with the parent as a type parameter, nested namespaces from `nameof`, and area fractions multiplied along the chain.
+
+### Revision 6 (2026-12-16, Claude Opus 5.5)
+
+> Let's add the Louis formulations for comparison + a floor for the drag coefficient.
+
+> ok approved, go ahead and implement. add it to the diagnostic as well, along with plots of C_h vs. Ri.
+
+Problem: the diagnostics in `experiments/diagnostics/surface_fluxes/` (scenario `winter_calm`) show that `QuadraticCutoffStableFunction` decouples the surface on calm stable nights (mean H −0.4 W/m² against −10.9 W/m² without stable correction, skin temperature 0.6–1.3 K colder), and that `LinearUnstableFunction` has no free-convection limit (`summer_calm`, peak LE 466 W/m²).
+The long-tail functions of Louis et al. (1982), used operationally at ECMWF and in LMDZ, are the standard alternative on both sides, and SpeedyWeather's `BulkRichardsonDrag` guards against decoupling with a minimum drag (`drag_min = 1e-5`, `drag.jl:62`, `:132`).
+
+Source of the formulas: Beljaars, *The parametrization of the planetary boundary layer*, ECMWF Meteorological Training Course Lecture Series (2002), p. 40, Eqs. (110)–(113), which states the functions used operationally since December 1981 and cites Louis et al. (1982) (read from the rendered PDF; the scanned Louis et al. (1982) workshop paper and Louis (1979) were not referenced).
+For heat, with the bulk Richardson number `Ri` between the surface and the reference height `z`, and `b = c = d = 5`:
+
+$$F_H = 1 - \frac{3 b\, Ri}{1 + C_h \sqrt{-Ri}}, \quad C_h = 3 b c\, \frac{\kappa^2 \sqrt{1 + z/z_{0M}}}{[\ln(1 + z/z_{0M})]^2} \qquad (Ri < 0, \text{Eq. 111})$$
+
+$$F_H = \frac{1}{1 + 3 b\, Ri \sqrt{1 + d\, Ri}} \qquad (Ri > 0, \text{Eq. 113})$$
+
+The stable form agrees with SpeedyWeather's `stability_function_heat` (`vertical_diffusion.jl:433-436`), which uses it for the gradient Richardson number between layers.
+The unstable form has a free-convection limit like `SquareRootUnstableFunction`: for large `|Ri|`, `F_H ≈ 3b √|Ri| / C_h ∝ 1/V`, so `C_h V` becomes independent of the wind speed.
+
+Design:
+- New `LouisUnstableFunction{NF} <: AbstractUnstableFunction{NF}` with `@param b::NF = 5` and `@param c::NF = 5` (the symbols of the source), implementing Eq. (111); the square root is guarded like that of `SquareRootUnstableFunction` (finite derivative at `Ri = 0`).
+- New `LouisStableFunction{NF} <: AbstractStableFunction{NF}` with `@param b::NF = 5` and `@param d::NF = 5`, implementing Eq. (113).
+- Eq. (111) needs the reference height, the roughness length for momentum, and the von Kármán constant, which the current `unstable_factor(unstable, x, Cₕₙ)` does not receive.
+  The signatures become `unstable_factor(unstable, x, Cₕₙ, z, z₀ₘ, κ)` and `stability_factor(stability_function, Ri, Cₕₙ, z, z₀ₘ, κ)`; `drag_coefficient(i, j, grid, fields, ::BulkRichardsonAerodynamics, constants, atmos)` passes `reference_height(atmos)`, `momentum_roughness_length(i, j, grid, fields, aero.surface_roughness)`, and `constants.universal.von_karman_constant`.
+  The existing unstable methods ignore the new arguments.
+  Eq. (111) uses `ln(1 + z/z₀ₘ)` as published, not the capped `ln(max(z, 10 z₀ₘ)/z₀ₘ)` of `compute_neutral_exchange_coefficient`.
+- New `@param minimum_exchange_coefficient::NF` (dimensionless, `Nonnegative`) on `BulkRichardsonAerodynamics`, applied as `Cₕ = max(Cₕ_min, Cₕₙ F)` in its `drag_coefficient`.
+  Proposed default `1e-5`, SpeedyWeather's `drag_min` (see Open questions); `0` switches it off.
+  It applies to every stability function, so the existing results change only where `Cₕₙ F < Cₕ_min`, i.e. with `QuadraticCutoffStableFunction` beyond `Ri_c`.
+- Exports: `LouisUnstableFunction`, `LouisStableFunction`.
+- References in `docs/src/references.bib`: Louis (1979) (doi:10.1007/BF00117978), Louis, Tiedtke and Geleyn (1982) (ECMWF Workshop on Planetary Boundary Layer Parameterization, 25–27 November 1981, pp. 59–79), and Beljaars (2002) as the source of the transcription.
+- Docstrings of the new types state that the constants were fitted for a bulk Richardson number to the lowest model level of the ECMWF model, not to Terrarium's reference height, and are not rescaled, as for the other branches.
+
+Testing:
+- `test/atmosphere/aerodynamics.jl`: values of both Louis functions at a few `Ri` against hand-evaluated Eqs. (111) and (113); `F = 1` at `Ri = 0`; `F_s > 0` for large `Ri` (no cutoff); the free-convection limit (`C_h V` approaching a constant as `V → 0` at fixed `ΔT`); the floor (`Cₕ = Cₕ_min` for `QuadraticCutoffStableFunction` beyond `Ri_c`, unchanged otherwise).
+- `test/differentiability/aerodynamics_diff.jl`: finite derivatives with the Louis functions, including at `Ri = 0`, and through the floor; the Enzyme suite is run locally since that file changes.
+- Full suite on release.
+
+Documentation: `docs/src/processes/atmosphere/aerodynamics.md` lists the Louis functions and the floor with their equations.
+
+Diagnostics: `experiments/diagnostics/surface_fluxes/run_column_surface_fluxes.jl` gains the configurations `louis` (both Louis branches) and `sqrt_louis` (square-root unstable, Louis stable), and is rerun for all four scenarios.
+The script also plots the exchange coefficient `Cₕ` against `Ri` for each configuration, as curves and as the values reached in the runs.
+The default of `minimum_exchange_coefficient` is the proposed `1e-5` (open question 1 not answered at approval).
+
+Open questions for the reviewer:
+1. Default of `minimum_exchange_coefficient`: `1e-5` (SpeedyWeather) only prevents an exactly zero exchange; at 0.1 m/s it still gives `rₐ = 10⁶` s/m.
+   A floor that limits decoupling noticeably would be of order `10⁻⁴` to `10⁻³` (e.g. `4 × 10⁻⁴` is about 15 % of the default `Cₕₙ = 2.6 × 10⁻³`), but no reference for such a value was identified.
+   Alternatives: `1e-5`, `0` (off by default), or a larger value.
+2. Momentum (Eqs. 110 and 112) is not implemented, since Terrarium does not compute momentum fluxes.

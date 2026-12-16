@@ -100,7 +100,7 @@ skin of the surface,
 
 ```math
 Ri = \\frac{g z_{\\text{ref}} (T_a - T_s)}{T_a^K V_a^2}, \\qquad
-C_h = C_{hn} F(Ri, C_{hn}), \\qquad
+C_h = \\max(C_{h,\\min}, C_{hn} F(Ri)), \\qquad
 r_a = \\frac{1}{C_h V_a}
 ```
 
@@ -110,7 +110,10 @@ neutral coefficient comes from the `surface_roughness` (see [`compute_neutral_ex
 the stability factor `F` from the `stability_function` (see [`PiecewiseStabilityFunction`](@ref)). With the defaults,
 the scheme follows PALADYN ([willeitPALADYNV10Comprehensive2016](@cite)) and CLIMBER-X ([willeitEarthSystemModel2022](@cite)):
 the unstable function is Eq. (28) of PALADYN and there is no stable correction. The reference height is that of the atmosphere
-in both `Ri` and `Cₕₙ` (note that CLIMBER-X uses 100 m in `Ri` and 50 m in `Cₕₙ`).
+in both `Ri` and `Cₕₙ` (note that CLIMBER-X uses 100 m in `Ri` and 50 m in `Cₕₙ`). The exchange coefficient is
+bounded below by the `minimum_exchange_coefficient` `Cₕ,min` (default `1e-5`, the `drag_min` of SpeedyWeather.jl's
+`BulkRichardsonDrag`), which keeps the aerodynamic resistance finite when the stability factor vanishes, e.g. with
+[`QuadraticCutoffStableFunction`](@ref) beyond its critical Richardson number.
 
 Properties:
 $FIELDS
@@ -129,15 +132,19 @@ $FIELDS
 
     "Stability function providing the stability factor of the exchange coefficient"
     @component stability_function::SF
+
+    "Minimum of the heat exchange coefficient (dimensionless)"
+    @param minimum_exchange_coefficient::NF = 1.0e-5 (bounds = Nonnegative,)
 end
 
 function BulkRichardsonAerodynamics(
         ::Type{NF};
         surface_roughness::AbstractSurfaceRoughness = ConstantSurfaceRoughness(NF),
         stability_function::AbstractStabilityFunction = PiecewiseStabilityFunction(NF),
+        minimum_exchange_coefficient = 1.0e-5,
     ) where {NF}
     return BulkRichardsonAerodynamics{NF, typeof(surface_roughness), typeof(stability_function)}(
-        surface_roughness, stability_function,
+        surface_roughness, stability_function, NF(minimum_exchange_coefficient),
     )
 end
 
@@ -170,9 +177,9 @@ end
 """
     $TYPEDSIGNATURES
 
-Compute the heat exchange coefficient `Cₕ = Cₕₙ F` of [`BulkRichardsonAerodynamics`](@ref) at grid cell `i, j`
-from the neutral exchange coefficient `Cₕₙ` and the stability factor `F` of the `stability_function` for the bulk
-Richardson number at the skin temperature of `fields`.
+Compute the heat exchange coefficient `Cₕ = max(Cₕ_min, Cₕₙ F)` of [`BulkRichardsonAerodynamics`](@ref) at grid
+cell `i, j` from the neutral exchange coefficient `Cₕₙ`, the stability factor `F` of the `stability_function` for
+the bulk Richardson number at the skin temperature of `fields`, and the `minimum_exchange_coefficient` `Cₕ_min`.
 """
 @propagate_inbounds function drag_coefficient(
         i, j, grid, fields,
@@ -181,9 +188,12 @@ Richardson number at the skin temperature of `fields`.
         atmos::AbstractAtmosphere,
     )
     z_ref = reference_height(atmos)
+    κ = constants.universal.von_karman_constant
+    z₀ₘ = momentum_roughness_length(i, j, grid, fields, aero.surface_roughness)
+    Cₕ_min = aero.minimum_exchange_coefficient
     Cₕₙ = compute_neutral_exchange_coefficient(i, j, grid, fields, aero.surface_roughness, constants, z_ref)
     Ri = compute_bulk_richardson_number(i, j, grid, fields, aero, constants, atmos)
-    F = stability_factor(aero.stability_function, Ri, Cₕₙ)
-    Cₕ = Cₕₙ * F
+    F = stability_factor(aero.stability_function, Ri, Cₕₙ, z_ref, z₀ₘ, κ)
+    Cₕ = max(Cₕ_min, Cₕₙ * F)
     return Cₕ
 end

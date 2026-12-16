@@ -7,6 +7,7 @@ using Statistics
 using Terrarium: BulkRichardsonAerodynamics, ConstantSurfaceRoughness, PrescribedAerodynamicResistance
 using Terrarium: PiecewiseStabilityFunction, SquareRootUnstableFunction, LinearUnstableFunction
 using Terrarium: NoStableCorrection, InverseLinearStableFunction, QuadraticCutoffStableFunction
+using Terrarium: LouisUnstableFunction, LouisStableFunction
 
 # Drag coefficient of `BulkRichardsonAerodynamics` as a function of scalar parameters, evaluated at the
 # skin temperature in `state`
@@ -17,6 +18,18 @@ function bulk_drag_coefficient(b, fᵤ, fₛ, z₀ₘ, z₀ₕ, state, grid, atm
     stable = stable_function(stable_type, fₛ)
     stability_function = PiecewiseStabilityFunction(NF; unstable, stable)
     aerodynamics = BulkRichardsonAerodynamics(NF; surface_roughness = roughness, stability_function)
+    return Terrarium.drag_coefficient(1, 1, grid, state, aerodynamics, constants, atmosphere)
+end
+
+# Drag coefficient of `BulkRichardsonAerodynamics` with the Louis et al. (1982) functions on both sides, as a
+# function of their coefficients, the roughness length for momentum, and the floor on the exchange coefficient
+function louis_drag_coefficient(b, c, d, z₀ₘ, Cₕ_min, state, grid, atmosphere, constants)
+    NF = typeof(b)
+    roughness = ConstantSurfaceRoughness(NF; momentum_roughness_length = z₀ₘ, heat_roughness_length = z₀ₘ / 10)
+    unstable = LouisUnstableFunction(NF; b, c)
+    stable = LouisStableFunction(NF; b, d)
+    stability_function = PiecewiseStabilityFunction(NF; unstable, stable)
+    aerodynamics = BulkRichardsonAerodynamics(NF; surface_roughness = roughness, stability_function, minimum_exchange_coefficient = Cₕ_min)
     return Terrarium.drag_coefficient(1, 1, grid, state, aerodynamics, constants, atmosphere)
 end
 
@@ -75,6 +88,49 @@ end
     end
 end
 
+@testset "Aerodynamics: adjoints of the Louis stability functions" begin
+    NF = Float64
+    # neutral, stable, and unstable conditions; `Ri = 0` exercises the guarded square root of the unstable form
+    cases = (
+        "neutral" => (5.0, 5.0),
+        "stable" => (10.0, 0.0),
+        "unstable" => (0.0, 10.0),
+    )
+    for (name, (Tₐ, Tₛ)) in cases
+        @testset "$name" begin
+            grid, atmosphere, constants, state = bulk_drag_state(NF; air_temperature = Tₐ, skin_temperature = Tₛ, windspeed = 2.0)
+            dstate = make_zero(state)
+            derivs = Enzyme.autodiff(
+                set_runtime_activity(Reverse),
+                louis_drag_coefficient,
+                Active,
+                Active(5.0), Active(5.0), Active(5.0), Active(0.01), Active(1.0e-5),
+                Duplicated(state, dstate),
+                Const(grid), Const(atmosphere), Const(constants),
+            )[1]
+            @test all(isfinite, derivs[1:5])
+            @test isfinite(dstate.skin_temperature[1, 1])
+            # the exchange coefficient is above the floor, so it does not depend on it
+            @test derivs[5] == 0
+            if name == "neutral"
+                # the stability factor is one at Ri = 0, independent of its coefficients
+                @test derivs[1] == 0
+                @test derivs[2] == 0
+                @test derivs[3] == 0
+            elseif name == "unstable"
+                # a larger b enhances the exchange; d acts only on the stable side
+                @test derivs[1] > 0
+                @test derivs[3] == 0
+            else
+                # a larger b or d reduces the exchange; c acts only on the unstable side
+                @test derivs[1] < 0
+                @test derivs[3] < 0
+                @test derivs[2] == 0
+            end
+        end
+    end
+end
+
 @testset "Aerodynamics: adjoints beyond the stable cutoff" begin
     # Ri > Ri_c: the exchange coefficient is zero; NaN adjoints here would be the numerical evidence
     # for a floor on the exchange coefficient
@@ -91,6 +147,8 @@ end
     )[1]
     @test all(isfinite, derivs[1:5])
     @test isfinite(dstate.skin_temperature[1, 1])
+    # the exchange coefficient is at its floor, so it does not depend on the stability function or the roughness
+    @test all(iszero, derivs[1:5])
 end
 
 # Land column with a prescribed resistance: gradient of the mean soil temperature after a step

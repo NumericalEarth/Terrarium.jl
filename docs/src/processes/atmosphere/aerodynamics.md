@@ -71,11 +71,11 @@ which is positive for a stable stratification (air warmer than the skin). The re
 
 ```math
 \begin{equation}
-C_h = C_{hn} F(Ri, C_{hn}),
+C_h = \max(C_{h,\min}, C_{hn} F(Ri)),
 \end{equation}
 ```
 
-where the stability factor $F$ comes from the `stability_function`. The default [`PiecewiseStabilityFunction`](@ref) is piecewise in the sign of $Ri$,
+where the stability factor $F$ comes from the `stability_function` and $C_{h,\min}$ is the `minimum_exchange_coefficient` (default $10^{-5}$, the `drag_min` of SpeedyWeather's `BulkRichardsonDrag`), which keeps the aerodynamic resistance finite when $F$ vanishes. The default [`PiecewiseStabilityFunction`](@ref) is piecewise in the sign of $Ri$,
 
 ```math
 \begin{equation}
@@ -85,7 +85,11 @@ F(Ri, C_{hn}) = F_u(\min(Ri, 0), C_{hn}) F_s(\max(Ri, 0)),
 
 with an unstable branch $F_u \ge 1$ and a stable branch $F_s \le 1$, so that any unstable function can be combined with any stable function. Both are evaluated at the limited argument, so that the product is branch-free, $F_u = 1$ for a stable stratification, and $F_s = 1$ for an unstable one. With the defaults, the scheme follows PALADYN ([willeitPALADYNV10Comprehensive2016](@cite)) and the land component of CLIMBER-X ([willeitEarthSystemModel2022](@cite)).
 
-Differences from CLIMBER-X, which uses 100 m in $Ri$ and 50 m in $C_{hn}$ (`climber-x` commit `8914c70`, not verified against the publication): the reference height of the atmosphere is used for both, so that for the default of 10 m, $Ri$ is a tenth of the CLIMBER-X value for the same temperature difference and wind. Since $Ri \propto z_{\text{ref}}$, the linear unstable function depends only on the product $f_u z_{\text{ref}}$; its default $f_u = 20$ reproduces CLIMBER-X's $f_u = 2$ at 100 m for the default reference height of 10 m. The defaults of the square-root unstable function ($b = 24.5$, from the PALADYN paper, whose reference height was not identified) and of the quadratic cutoff ($Ri_c = 10$, from SpeedyWeather, where it refers to the height of the lowest model level) are not rescaled. All parameters of the stability functions are empirical: they were determined for a particular forcing reference height and may need to be recalibrated when the `altitude` of the atmosphere, i.e. the height of the forcing, differs from it. There is no wind offset in $Ri$ other than the lower bound on the wind speed. There are no clamps on $Ri$, $C_h$, or $r_a$. In the coupling to an atmosphere model, the air temperature input should be the potential temperature referenced to the surface, since $Ri$ requires a potential temperature difference.
+Differences from CLIMBER-X, which uses 100 m in $Ri$ and 50 m in $C_{hn}$ (`climber-x` commit `8914c70`): the reference height of the atmosphere is used for both, so that for the default of 10 m, thus $Ri$ is a tenth of the CLIMBER-X value for the same temperature difference and wind.
+Since $Ri \propto z_{\text{ref}}$, the linear unstable function depends only on the product $f_u z_{\text{ref}}$; its default $f_u = 20$ reproduces CLIMBER-X's $f_u = 2$ at 100 m for the default reference height of 10 m.
+The defaults of the square-root unstable function ($b = 24.5$ from the PALADYN paper) and of the quadratic cutoff ($Ri_c = 10$, from SpeedyWeather) are not rescaled.
+
+All parameters of the stability functions are empirical: they were determined for a particular forcing reference height and may need to be recalibrated when the `altitude` of the atmosphere, i.e. the height of the forcing, differs from it. There is no wind offset in $Ri$ other than the lower bound on the wind speed. There are no clamps on $Ri$ or $r_a$, and $C_h$ is bounded only by $C_{h,\min}$.
 
 The skin temperature is read from the surface tile, so the sensible heat flux depends on the stability at the candidate skin temperature within the skin temperature solve. The evapotranspiration and sublimation conductances are not stored but evaluated from the same aerodynamic resistance at the candidate skin temperature, so that the latent and sensible heat fluxes use the same $r_a$ within the solve and at the solved skin temperature.
 
@@ -98,9 +102,12 @@ PiecewiseStabilityFunction
 
 ```math
 \begin{equation}
-F_u^{\text{sqrt}} = 1 + b \sqrt{-C_{hn} Ri}, \qquad F_u^{\text{lin}} = 1 - f_u Ri \qquad (Ri < 0)
+F_u^{\text{sqrt}} = 1 + b \sqrt{-C_{hn} Ri}, \qquad F_u^{\text{lin}} = 1 - f_u Ri, \qquad
+F_u^{\text{Louis}} = 1 - \frac{3 b\, Ri}{1 + C \sqrt{-Ri}} \qquad (Ri < 0)
 \end{equation}
 ```
+
+with $C = 3 b c\, \kappa^2 \sqrt{1 + z_{\text{ref}}/z_{0m}} / [\ln(1 + z_{\text{ref}}/z_{0m})]^2$ for the Louis et al. (1982) form ([louisShortHistoryPBL1982](@cite), as stated in [beljaarsParametrizationPlanetaryBoundary1992](@cite), Eq. 111). The square-root and Louis forms have a free-convection limit: for large $|Ri|$, $F_u \propto 1/V_a$, so the exchange $C_h V_a$ does not depend on the wind speed. The linear form has none: $C_h V_a \propto 1/V_a$ grows without bound at low wind speeds.
 
 ```@docs; canonical = false
 SquareRootUnstableFunction
@@ -110,18 +117,25 @@ SquareRootUnstableFunction
 LinearUnstableFunction
 ```
 
+```@docs; canonical = false
+LouisUnstableFunction
+```
+
 #### Stable stability functions
 
 ```math
 \begin{equation}
 F_s^{\text{none}} = 1, \qquad
 F_s^{\text{inv}} = \frac{1}{1 + f_s Ri}, \qquad
-F_s^{\text{quad}} = \left(1 - \frac{\min(Ri, Ri_c)}{Ri_c}\right)^2 \qquad (Ri \ge 0)
+F_s^{\text{quad}} = \left(1 - \frac{\min(Ri, Ri_c)}{Ri_c}\right)^2, \qquad
+F_s^{\text{Louis}} = \frac{1}{1 + 3 b\, Ri \sqrt{1 + d\, Ri}} \qquad (Ri \ge 0)
 \end{equation}
 ```
 
+The Louis et al. (1982) form ([beljaarsParametrizationPlanetaryBoundary1992](@cite), Eq. 113) has a long tail and never vanishes, whereas the quadratic cutoff decouples the surface from the atmosphere for $Ri \ge Ri_c$, apart from $C_{h,\min}$.
+
 !!! warning
-    Neither [`InverseLinearStableFunction`](@ref) nor [`QuadraticCutoffStableFunction`](@ref) has a value tied to the definition of $Ri$ used here, which is proportional to the reference height. With the quadratic cutoff, the exchange coefficient is zero and the aerodynamic resistance infinite for $Ri \ge Ri_c$, and the skin temperature residual can have several roots.
+    Neither [`InverseLinearStableFunction`](@ref) nor [`QuadraticCutoffStableFunction`](@ref) has a value tied to the definition of $Ri$ used here, which is proportional to the reference height. With the quadratic cutoff, the exchange coefficient drops to $C_{h,\min}$ for $Ri \ge Ri_c$, and the skin temperature residual can have several roots. The constants of the Louis functions were fitted for the bulk Richardson number to the lowest level of the ECMWF model and are not rescaled either.
 
 ```@docs; canonical = false
 NoStableCorrection
@@ -133,6 +147,10 @@ InverseLinearStableFunction
 
 ```@docs; canonical = false
 QuadraticCutoffStableFunction
+```
+
+```@docs; canonical = false
+LouisStableFunction
 ```
 
 ## Methods

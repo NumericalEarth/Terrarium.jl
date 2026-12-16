@@ -81,7 +81,7 @@ end
 function PrescribedAtmosphere(
         ::Type{NF};
         altitude::NF = NF(10), # Default to 10 m
-        min_windspeed::NF = NF(0.01), # Default to 0.01 m/s
+        min_windspeed::NF = NF(0.1), # Default to 0.1 m/s
         precip::AbstractPrecipitation = RainSnow(),
         radiation::AbstractIncomingRadiation = LongShortWaveRadiation(),
         humidity::AbstractHumidity = SpecificHumidity(),
@@ -173,7 +173,7 @@ Represents a windspeed as direct input/forcing variable.
 struct Windspeed <: AbstractWind end
 
 variables(::Windspeed) = (
-    input(:windspeed, Atmosphere(XY()), default = 0.1, units = u"m/s", desc = "Wind speed in m/s"),
+    input(:windspeed, Atmosphere(XY()), default = 1.0, units = u"m/s", desc = "Wind speed in m/s"),
 )
 
 """
@@ -191,8 +191,8 @@ Represents a windspeed given as `u` (east-west) and `v` (south-north) velocity c
 struct WindVelocity <: AbstractWind end
 
 variables(::WindVelocity) = (
-    input(:wind_u, Atmosphere(XY()), default = 0.1, units = u"m/s", desc = "Wind velocity u-component in m/s"),
-    input(:wind_v, Atmosphere(XY()), default = 0.1, units = u"m/s", desc = "Wind velocity v-component in m/s"),
+    input(:wind_u, Atmosphere(XY()), default = 1.0, units = u"m/s", desc = "Wind velocity u-component in m/s"),
+    input(:wind_v, Atmosphere(XY()), default = 1.0, units = u"m/s", desc = "Wind velocity v-component in m/s"),
 )
 
 @propagate_inbounds windspeed(i, j, grid, fields, atmos::AbstractAtmosphere{NF, PR, IR, HD, WindVelocity}) where {NF, PR, IR, HD} = max(sqrt(fields.wind_u[i, j]^2 + fields.wind_v[i, j]^2), minimum_windspeed(atmos))

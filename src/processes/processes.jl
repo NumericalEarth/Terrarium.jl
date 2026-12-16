@@ -35,8 +35,8 @@ include("thermodynamics/heat_conduction.jl")
 export PrescribedSurfaceRoughness
 include("surface/surface_roughness.jl")
 
-export PiecewiseStabilityFunction, SquareRootUnstableFunction, LinearUnstableFunction
-export NoStableCorrection, InverseLinearStableFunction, QuadraticCutoffStableFunction
+export PiecewiseStabilityFunction, SquareRootUnstableFunction, LinearUnstableFunction, LouisUnstableFunction
+export NoStableCorrection, InverseLinearStableFunction, QuadraticCutoffStableFunction, LouisStableFunction
 include("atmosphere/stability_functions.jl")
 
 export ConstantAerodynamics, PrescribedAerodynamicResistance, BulkRichardsonAerodynamics
