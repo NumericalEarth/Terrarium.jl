@@ -23,6 +23,22 @@ end
 
 ConstantSurfaceRoughness(::Type{NF}; kwargs...) where {NF} = ConstantSurfaceRoughness{NF}(; kwargs...)
 
+variables(::ConstantSurfaceRoughness) = ()
+
+"""
+    $TYPEDSIGNATURES
+
+Return the aerodynamic roughness length for momentum (m) at grid cell `i, j`.
+"""
+@inline momentum_roughness_length(i, j, grid, fields, roughness::ConstantSurfaceRoughness) = roughness.momentum_roughness_length
+
+"""
+    $TYPEDSIGNATURES
+
+Return the aerodynamic roughness length for heat (m) at grid cell `i, j`.
+"""
+@inline heat_roughness_length(i, j, grid, fields, roughness::ConstantSurfaceRoughness) = roughness.heat_roughness_length
+
 """
     $TYPEDEF
 
@@ -44,22 +60,8 @@ variables(::PrescribedSurfaceRoughness{NF}) where {NF} = (
     input(:heat_roughness_length, Surface(XY()), default = NF(0.01 * exp(-2)), units = u"m", desc = "Aerodynamic roughness length for heat"),
 )
 
-variables(::ConstantSurfaceRoughness) = ()
-
-"""
-    $TYPEDSIGNATURES
-
-Return the aerodynamic roughness length for momentum (m) at grid cell `i, j`.
-"""
-@inline momentum_roughness_length(i, j, grid, fields, roughness::ConstantSurfaceRoughness) = roughness.momentum_roughness_length
 @propagate_inbounds momentum_roughness_length(i, j, grid, fields, ::PrescribedSurfaceRoughness) = fields.momentum_roughness_length[i, j, 1]
 
-"""
-    $TYPEDSIGNATURES
-
-Return the aerodynamic roughness length for heat (m) at grid cell `i, j`.
-"""
-@inline heat_roughness_length(i, j, grid, fields, roughness::ConstantSurfaceRoughness) = roughness.heat_roughness_length
 @propagate_inbounds heat_roughness_length(i, j, grid, fields, ::PrescribedSurfaceRoughness) = fields.heat_roughness_length[i, j, 1]
 
 """
