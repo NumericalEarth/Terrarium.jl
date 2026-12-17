@@ -219,6 +219,14 @@ lowest model level with virtual potential temperatures, whereas `Ri` here is eva
 atmosphere and is proportional to it, so `Ri_c` is empirical and may need to be recalibrated for other forcing
 reference heights.
 
+!!! warning
+    With this stable function, the sensible heat flux at fixed wind speed, `∝ ΔT (1 − Ri/Ri_c)²` with `Ri ∝ ΔT`,
+    decreases as the surface cools for `Ri_c/3 < Ri < Ri_c`. The surface energy balance residual of the skin
+    temperature is then not monotonic and can have several roots, and the default solver of
+    [`ImplicitSkinTemperature`](@ref) (Newton's method without bracketing) can stall at a local extremum of the residual
+    or move away from the root, leaving an unconverged or unphysical skin temperature, notably over cold snow in calm
+    or moderate wind. [`InverseLinearStableFunction`](@ref), whose flux does not decrease, does not have this problem.
+
 Properties:
 $FIELDS
 

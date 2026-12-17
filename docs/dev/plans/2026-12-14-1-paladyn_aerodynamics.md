@@ -1,6 +1,6 @@
 # Prescribed and stability-dependent aerodynamic resistance following PALADYN
 
-> Status: **in progress**. Phase 1 and Revisions 1–9 committed (Revision 9: blended ground humidity difference of `PALADYNCanopyEvapotranspiration`); the cold-snow SEB testset of Revision 8 fails for the quadratic cutoff (non-monotonic residual, see Revision 8).
+> Status: **in progress**. Phase 1 and Revisions 1–10 committed (Revision 9: blended ground humidity difference of `PALADYNCanopyEvapotranspiration`; Revision 10: quadratic-cutoff convergence cases marked broken); the non-convergence of the skin temperature solve with the quadratic cutoff is open (see Future work).
 
 Date of initial draft: 2026-12-14
 
@@ -562,6 +562,8 @@ A complementary offline test, cheap and independent of the atmosphere: a single 
 - `PrescribedAerodynamicResistance` in the coupling: per grid cell, the same for both snow tiles, lagged by one atmospheric step, and based on SpeedyWeather's land roughness, which does not see Terrarium's vegetation (see Background).
 - Until the coupling change of section 6 is in place, Terrarium's sensible heat flux and $Ri$ in the published coupling use the in-situ lowest-level temperature, while SpeedyWeather's own land flux uses the temperature lowered to the surface (`surface_condition.jl:56-70`).
 
+- With `QuadraticCutoffStableFunction`, the sensible heat flux at fixed wind decreases as the surface cools for $Ri_c/3 < Ri < Ri_c$, so the skin temperature residual is not monotonic and can have several roots; the default Newton solver of `ImplicitSkinTemperature` (10 iterations, no bracketing) can then stall or end at an unphysical skin temperature (Revisions 8 and 9). The affected cold-snow tests are marked broken (Revision 10). The same holds in principle for any stable function whose flux decreases at large $Ri$, e.g. `LouisStableFunction`, which was not tested in the skin temperature solve.
+
 ## Open questions for the reviewer
 
 None at this time.
@@ -575,6 +577,12 @@ None at this time.
 - Further stable-side functions considered in an earlier draft: Louis (1979/1982) long-tailed functions, as transcribed in SpeedyWeather's `BulkRichardsonDiffusion` (`vertical_diffusion.jl:427-436`), and Monin–Obukhov similarity with stable stability functions (e.g. Businger–Dyer or Beljaars–Holtslag; from memory, needs verification).
 - A per-cell reference height from the coupler.
 - Vegetation cover and LAI passed from Terrarium to SpeedyWeather's land roughness in the coupling extension.
+
+- Convergence of the skin temperature solve with a non-monotonic residual (follow-up of Revisions 8–10): the quadratic-cutoff cases of the testset "Implicit skin temperature: BulkRichardsonAerodynamics on cold snow" are recorded with `@test_broken` and should pass again once this is fixed. Options from the survey of other models (Revision 8 follow-up, `seb_solver_survey.md` in the session scratchpad, not committed):
+  - a bracketing solver or Newton safeguarded by a bracket (e.g. bisection fallback; RootSolvers.jl has `BisectionMethod`, `RegulaFalsiMethod`, and `BrentsMethod`, not checked for kernel, Enzyme, or Reactant compatibility), with physically motivated bounds for each tile (0 °C for the snow tile; a lower bound and a snow-free upper bound still to be derived) and a larger iteration budget;
+  - a cap on the stability correction at the maximum of the heat flux ($Ri = Ri_c/3$ for the quadratic cutoff), as `MaxHeatFluxStabilityCap` in CliMA's SurfaceFluxes.jl does for Monin–Obukhov similarity, which makes the flux monotonic;
+  - stability lagged from the previous time step, as in CLM5 (bare ground and snow), JULES, and the ECMWF IFS, or step limiters and under-relaxation as in CLM5 (canopy) and Noah-MP.
+  Uniqueness is not guaranteed by a bracket where the residual has several roots (finding 1 of Revision 9), so the choice of root also needs a criterion.
 
 ## Revision log
 
@@ -892,3 +900,12 @@ The configuration above was rebuilt from Terrarium alone (scratch scripts, not c
   - Not run: the full suite, the Enzyme tests (`test/differentiability/vegetation_model_diff.jl` uses this scheme but was not changed), the Reactant tests, the docs build, and the OnlineDownscaling configuration with the default 10 iterations or in Float32.
 - The open question of the proposal (run-away under a sparse canopy) is covered for LAI 0.1, 0.5, and 2 at these inputs, which converge before and after the change.
 
+### Revision 10 (2026-12-17, Claude Opus 5.5)
+
+> Mark the quadratic cutoff tests as broken for now and make sure the convergence issue is documented and recorded in the plan as follow-up work.
+
+- `test/surface/skin_temperature.jl`: the input setting of `test_skin_temperature_solve!` moves into `set_skin_temperature_inputs!` (unchanged behavior), and `skin_temperature_converged` evaluates the same convergence checks without recording tests.
+  In "Implicit skin temperature: BulkRichardsonAerodynamics on cold snow", the quadratic-cutoff cases of the polar-night inversion and the seed sweep are solved without recording individual tests, and each of the two groups is recorded as one `@test_broken all(converged)` (the seed sweep including the repeated-solve checks), so that a fix shows as an unexpected pass; the unstable windy cases, which converge with the cutoff, keep the full tests.
+  The other stable functions are tested as before.
+- The convergence issue is documented in a warning in the docstring of `QuadraticCutoffStableFunction` and in the warning of the stable functions on `docs/src/processes/atmosphere/aerodynamics.md`, and recorded under Known limitations and Future work.
+- Verification: `test/surface/skin_temperature.jl` passes with 2 broken tests (Julia 1.10, TestEnv).
