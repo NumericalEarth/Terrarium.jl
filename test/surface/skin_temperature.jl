@@ -30,6 +30,7 @@ function test_skin_temperature_solve!(
         snow_water_equivalent = zero(NF),
         soil_moisture = one(NF),
         leaf_area_index = zero(NF),
+        skin_temperature_seed = ground_temperature,
         tolerance = NF(1.0e-5),
         Ts_min = NF(-100),
         Ts_max = NF(100)
@@ -43,13 +44,13 @@ function test_skin_temperature_solve!(
     specific_humidity_saturation = Terrarium.saturation_specific_humidity_vapor(thermodynamics_constants, air_temperature, air_density)
     set!(state.specific_humidity, NF(relative_humidity * specific_humidity_saturation))
     set!(state.windspeed, NF(windspeed))
-    # Seed the implicit solve with a physical initial guess (the ground temperature),
+    # Seed the implicit solve with a physical initial guess (by default the ground temperature),
     # mirroring the SEB initializer used in the coupled model. With snow, seed the snow-free tile
     # likewise and the snow tile at or below the melting point.
-    set!(state.skin_temperature, ground_temperature)
+    set!(state.skin_temperature, skin_temperature_seed)
     if has_surface_tiles(state)
-        set!(state.snow_free.skin_temperature, ground_temperature)
-        set!(state.snow.skin_temperature, min(ground_temperature, zero(NF)))
+        set!(state.snow_free.skin_temperature, skin_temperature_seed)
+        set!(state.snow.skin_temperature, min(skin_temperature_seed, zero(NF)))
     end
     set!(state.ground_temperature, NF(ground_temperature))
     # Conditional settings
@@ -580,6 +581,107 @@ end
                 windspeed = wind,
                 snow_water_equivalent = NF(0.1),
             )
+        end
+    end
+end
+
+@testset "Implicit skin temperature: BulkRichardsonAerodynamics on cold snow" begin
+    grid = ColumnGrid(CPU(), Float64, UniformSpacing(Δz = 0.01, N = 100))
+    NF = eltype(grid)
+    stable_functions = (
+        "no stable correction" => Terrarium.NoStableCorrection(NF),
+        "inverse linear" => Terrarium.InverseLinearStableFunction(NF),
+        "quadratic cutoff" => Terrarium.QuadraticCutoffStableFunction(NF),
+    )
+    # pressures of 60–70 kPa are assumed for a high plateau and are not taken from forcing data
+    pres_range = NF.([60_000, 65_000, 70_000, 101_325])
+    humid_range = NF.([0.5, 1.0])
+    snow_water_equivalent = NF(0.5)
+    for (stable_name, stable) in stable_functions
+        aerodynamics = Terrarium.BulkRichardsonAerodynamics(NF; stability_function = Terrarium.PiecewiseStabilityFunction(NF; stable))
+        atmosphere = Terrarium.PrescribedAtmosphere(NF; aerodynamics)
+        seb = SurfaceEnergyBalance(NF)
+        soil = SoilEnergyWaterCarbon(NF; hydrology = SoilHydrology(NF, RichardsEq()))
+        snow = SingleLayerSnow(NF)
+        vegetation = PrescribedVegetation(NF)
+        model = LandModel(grid; soil, snow, vegetation, atmosphere, surface_energy_balance = seb)
+        state = initialize(model).state
+
+        @testset "$stable_name, polar-night inversion on deep snow" begin
+            LW_range = NF.([60.0, 67.0, 80.0])
+            T_air_range = NF.([-45.0, -52.0, -60.0])
+            wind_range = NF.([1.0, 3.0, 5.0, 7.0, 10.0])
+            for (LW, T_air, pres, humid, wind) in Iterators.product(LW_range, T_air_range, pres_range, humid_range, wind_range)
+                test_state = deepcopy(state)
+                test_skin_temperature_solve!(
+                    test_state, grid, model;
+                    surface_shortwave_down = zero(NF),
+                    surface_longwave_down = LW,
+                    air_pressure = pres,
+                    air_temperature = T_air,
+                    relative_humidity = humid,
+                    ground_temperature = NF(-50),
+                    windspeed = wind,
+                    snow_water_equivalent,
+                )
+            end
+        end
+
+        @testset "$stable_name, skin temperature seed sweep" begin
+            # median forcing of the polar-night inversion; the seed spans Ri ≈ -0.09 to 0.8 at the reference height of 10 m
+            T_air = NF(-52)
+            for ΔT in NF.(5:-5:-45)
+                test_state = deepcopy(state)
+                test_skin_temperature_solve!(
+                    test_state, grid, model;
+                    surface_shortwave_down = zero(NF),
+                    surface_longwave_down = NF(67),
+                    air_pressure = NF(65_000),
+                    air_temperature = T_air,
+                    relative_humidity = NF(0.5),
+                    ground_temperature = NF(-50),
+                    windspeed = NF(5),
+                    snow_water_equivalent,
+                    skin_temperature_seed = T_air + ΔT,
+                )
+                # repeated solves under fixed forcing do not oscillate between steps
+                Ts = [test_state.skin_temperature[1, 1]]
+                LEs = [test_state.latent_heat_flux[1, 1]]
+                for _ in 1:6
+                    Terrarium.update_state!(test_state, model, InputSources(NF))
+                    push!(Ts, test_state.skin_temperature[1, 1])
+                    push!(LEs, test_state.latent_heat_flux[1, 1])
+                end
+                @test all(isfinite, Ts)
+                @test all(isfinite, LEs)
+                ΔTs = diff(Ts)
+                @test abs(ΔTs[end]) < 1.0e-3
+                @test !any(i -> ΔTs[i] * ΔTs[i + 1] < 0 && abs(ΔTs[i]) > 1.0e-3, 1:(length(ΔTs) - 1))
+                ΔLEs = diff(LEs)
+                @test abs(ΔLEs[end]) < 1.0e-2
+                @test !any(i -> ΔLEs[i] * ΔLEs[i + 1] < 0 && abs(ΔLEs[i]) > 1.0e-2, 1:(length(ΔLEs) - 1))
+            end
+        end
+
+        @testset "$stable_name, unstable windy conditions on deep snow" begin
+            SW_range = NF.([0.0, 80.0])
+            seed_range = NF.([-10.0, -20.0])
+            wind_range = NF.([15.0, 20.0, 30.0])
+            for (SW, seed, pres, humid, wind) in Iterators.product(SW_range, seed_range, pres_range, humid_range, wind_range)
+                test_state = deepcopy(state)
+                test_skin_temperature_solve!(
+                    test_state, grid, model;
+                    surface_shortwave_down = SW,
+                    surface_longwave_down = NF(110),
+                    air_pressure = pres,
+                    air_temperature = NF(-22),
+                    relative_humidity = humid,
+                    ground_temperature = NF(-20),
+                    windspeed = wind,
+                    snow_water_equivalent,
+                    skin_temperature_seed = seed,
+                )
+            end
         end
     end
 end

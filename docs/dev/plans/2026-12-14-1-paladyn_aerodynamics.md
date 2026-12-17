@@ -1,6 +1,6 @@
 # Prescribed and stability-dependent aerodynamic resistance following PALADYN
 
-> Status: **in progress**. Phase 1 and Revisions 1–5 committed (latest 64c65473f); Revision 6 implemented, uncommitted.
+> Status: **in progress**. Phase 1 and Revisions 1–8 committed; the cold-snow SEB testset of Revision 8 fails for the quadratic cutoff (non-monotonic residual, see Revision 8).
 
 Date of initial draft: 2026-12-14
 
@@ -738,6 +738,8 @@ Documentation: `docs/src/processes/atmosphere/aerodynamics.md` lists the Louis f
 
 Diagnostics: `experiments/diagnostics/surface_fluxes/run_column_surface_fluxes.jl` gains the configurations `louis` (both Louis branches) and `sqrt_louis` (square-root unstable, Louis stable), and is rerun for all four scenarios.
 The script also plots the exchange coefficient `Cₕ` against `Ri` for each configuration, as curves and as the values reached in the runs.
+After the first runs, the `louis` and `sqrt_louis` configurations were removed from the diagnostic again at the reviewer's request ("remove louis from the diagnostic for now since the parameters seem to way off"; the ECMWF constants decouple the surface at the 10 m Ri, with `Cₕₙ Fₛ` reaching the floor near `Ri ≈ 4`), and replaced by a sweep of `InverseLinearStableFunction` with `f_s` = 1, 5, and 20 (configurations `sqrt_inv1`, `sqrt_inv5`, and `sqrt_inv20`).
+The Louis functions remain in the source.
 The default of `minimum_exchange_coefficient` is the proposed `1e-5` (open question 1 not answered at approval).
 
 Open questions for the reviewer:
@@ -745,3 +747,48 @@ Open questions for the reviewer:
    A floor that limits decoupling noticeably would be of order `10⁻⁴` to `10⁻³` (e.g. `4 × 10⁻⁴` is about 15 % of the default `Cₕₙ = 2.6 × 10⁻³`), but no reference for such a value was identified.
    Alternatives: `1e-5`, `0` (off by default), or a larger value.
 2. Momentum (Eqs. 110 and 112) is not implemented, since Terrarium does not compute momentum fluxes.
+
+### Revision 7 (2026-12-17, Claude Opus 5.5)
+
+> Change the default to Ri_c = 1 and cite only Frierson.
+
+> set the default f_s = 1 in the inverse linear unstable function and then re-run the diagnostics with 1 m/s as the stable conditions windspeed
+
+> I meant prescribe the forcing to 1 m/s in the calm scenarios, not stable... sorry
+
+(The function meant in the second prompt is the stable branch, `InverseLinearStableFunction`, confirmed by the reviewer.)
+
+- The default `critical_richardson_number` of `QuadraticCutoffStableFunction` changes from 10 (SpeedyWeather's `BulkRichardsonDrag`) to 1, the value of Frierson et al. (2006), Table 1 ("Critical Richardson number for stable mixing cutoff"), whose Eqs. (13)–(14) (p. 2552) define the quadratic cutoff with `Ri_a` at the lowest model level and virtual potential temperatures (read from the PDF of the paper).
+- The docstring cites only Frierson et al. (2006); the reference to SpeedyWeather is removed. The docs page states the new default and its source.
+- Background: literature values of a critical Richardson number refer to different quantities (gradient `Ri` 0.25, Miles–Howard; bulk `Ri` of the whole boundary layer for its height 0.25–0.5, Troen and Mahrt 1986, Vogelezang and Holtslag 1996; stable mixing cutoff of the surface drag 1, Frierson et al. 2006); SpeedyWeather uses 10 (`drag.jl`).
+- In the diagnostics (`experiments/diagnostics/surface_fluxes/`), `Ri ≥ 1` occurs for 0 %, 8 %, 22 %, and 100 % of the time in the scenarios `summer_windy`, `summer_calm`, `winter_windy`, and `winter_calm` (configuration without stable correction; with the diurnal calm-scenario winds before the change to a constant 1 m/s below).
+- Tests: the example values of the quadratic cutoff in `test/atmosphere/aerodynamics.jl` use the new default; the other tests that rely on the default cutoff are rerun.
+- `InverseLinearStableFunction` gets the default `stable_factor = 1`, replacing the required keyword of section 4.
+  The value is the reviewer's choice after the sweep `f_s` = 1, 5, 20 in `experiments/diagnostics/surface_fluxes/`, not a published value; the docstring says so, and a literature reference for `f_s` remains future work.
+  The test that constructing `InverseLinearStableFunction(NF)` without `stable_factor` throws is replaced by a test of the default.
+- Diagnostics: the calm scenarios (`summer_calm`, `winter_calm`) are forced with a constant wind of 1 m/s instead of the diurnal 0.1–0.9 m/s and 0.1–0.7 m/s, and all four scenarios are rerun with the defaults.
+
+### Revision 8 (2026-12-17, Claude Opus 5.5)
+
+> Results from coupled runs suggest adding the following test cases: 1. Polar-night inversion on deep snow (SW 0; LW down 60, 67, and 80 W m⁻²; air −45, −52, and −60 °C; ground −50 °C; wind 1, 3, 5, 7, and 10 m s⁻¹; SWE 0.5 m; RH 0.5 and 1.0 and a pressure range that includes 60–70 kPa). 2. Skin seed sweep at fixed forcing: take the case-1 median and seed the skin from air +5 K down to air −45 K […] Run once and repeated (the existing 6-step loop) to mimic cold-started steps. 3. Unstable, windy, hot pattern (SW 0 and 80 W m⁻²; LW down 110 W m⁻²; air −22 °C; skin seeded at −10 and −20 °C; wind 15, 20, and 30 m s⁻¹; same snow as case 1).
+
+The reviewer chose to add the cases to the test suite, run with the default aerodynamics parameters (`z_ref` = 10 m, `Ri_c` = 1, `f_s` = 1), and confirmed the fill-ins for the inputs the suggestion leaves open (listed below).
+
+Motivation: 1-year coupled simulations in another project produced unphysical skin temperatures.
+The existing LandModel stress test in `test/surface/skin_temperature.jl` uses `ConstantAerodynamics`, and the `BulkRichardsonAerodynamics` testsets cover only three hand-picked conditions on a `SurfaceEnergyModel`.
+Before this revision, the stress test was rerun in a scratch script (not committed) with `BulkRichardsonAerodynamics` and each stable branch (none, inverse-linear, quadratic cutoff): 0 of 3888 configurations failed per branch with the defaults, and 0 of 3888 with `z_ref` = 500 m and `Ri_c` = 10; the maximum skin temperature residual was 1.5e-8 K.
+
+- `test_skin_temperature_solve!` gets a keyword `skin_temperature_seed` (default: `ground_temperature`, the current behavior) for the initial guess of the skin temperature; the snow tile is seeded at `min(skin_temperature_seed, 0)` as now.
+- A new testset "Implicit skin temperature: BulkRichardsonAerodynamics on cold snow" builds the `LandModel` of the stress test (soil with `RichardsEq`, `SingleLayerSnow`, `PrescribedVegetation`) with a `PrescribedAtmosphere` with `BulkRichardsonAerodynamics`, once per stable branch (none, inverse-linear, quadratic cutoff), all at their defaults.
+- Case 1, polar-night inversion on deep snow: SW 0 W m⁻²; LW down 60, 67, and 80 W m⁻²; air −45, −52, and −60 °C; ground −50 °C; wind 1, 3, 5, 7, and 10 m s⁻¹; SWE 0.5 m; RH 0.5 and 1.0; pressure 60, 65, 70, and 101.325 kPa (360 configurations per branch).
+  The pressures of 60–70 kPa are an assumption for the Antarctic plateau by the suggesting model and were not checked against forcing data.
+- Case 2, skin seed sweep at fixed forcing: the median of case 1 (LW down 67 W m⁻², air −52 °C, ground −50 °C, wind 5 m s⁻¹, RH 0.5, pressure 65 kPa, SWE 0.5 m) with the skin seeded from air +5 K to air −45 K in steps of 5 K (11 seeds).
+  Each seed is solved once with the convergence checks of `test_skin_temperature_solve!` and then repeated with the 6-step loop of the existing `BulkRichardsonAerodynamics` testset (no oscillation of `Tₛ` and `LE`, last step change below 1e-3 K and 1e-2 W m⁻²).
+  With `z_ref` = 10 m and V = 5 m s⁻¹, `Ri` at the seed ranges from about −0.09 (+5 K) to 0.80 (−45 K).
+  The reviewer chose to keep the defaults and not to extend the sweep toward the 1.5 `Ri_c` mentioned in the suggestion.
+  The seed only sets the initial guess; the solve evaluates `Ri` at the candidate skin temperature.
+- Case 3, unstable windy pattern: SW 0 and 80 W m⁻²; LW down 110 W m⁻²; air −22 °C; ground −20 °C; skin seeded at −10 and −20 °C; wind 15, 20, and 30 m s⁻¹; RH 0.5 and 1.0; pressure 60, 65, 70, and 101.325 kPa; SWE 0.5 m (96 configurations per branch).
+- Each case uses the pass criteria of `test_skin_temperature_solve!` (finite skin temperature in (−100, 100) °C, temperature residual and ground heat flux residual below 1e-5, snow tile at or below 0 °C).
+- Result: with the defaults, the no-correction and inverse-linear branches pass all cases; the quadratic cutoff fails 29 of 10005 tests in 13 configurations (9 polar-night cases at 3 m s⁻¹ and the seeds −77, −87, −92, and −97 °C of the seed sweep).
+  A scan of the snow-tile residual (scratch, not committed) shows one root per failing configuration in −110 to 0 °C but a non-monotonic residual: under the cutoff, `H` at fixed wind peaks at `Ri = Ri_c/3` and decreases beyond, and the default Newton solver (10 iterations, no bracketing) stalls at a local extremum of the residual or moves away from the root.
+  The failing testset is committed as is; a fix (bracketing or a monotonic stable branch) is not part of this revision.
