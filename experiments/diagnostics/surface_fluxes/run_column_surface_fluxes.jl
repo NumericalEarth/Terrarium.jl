@@ -3,10 +3,13 @@
 #
 # Usage (from the repository root, with the instantiated experiments/diagnostics environment):
 #
-#     julia --project=experiments/diagnostics experiments/diagnostics/surface_fluxes/run_column_surface_fluxes.jl [<scenario> [<vegetation> [<days>]]]
+#     julia --project=experiments/diagnostics experiments/diagnostics/surface_fluxes/run_column_surface_fluxes.jl [<scenario> [<vegetation> [<days> [<min_windspeed> [<Ri_c>]]]]]
 #
 # with <scenario> one of `summer_windy` (default), `summer_calm`, `winter_windy`, or `winter_calm`, <vegetation> one of `none` (default)
-# or `prescribed`, and <days> the number of simulated days (default 5). Terrarium is loaded from the active environment,
+# or `prescribed`, <days> the number of simulated days (default 5), and <min_windspeed> the lower bound on the wind speed
+# of the PrescribedAtmosphere in m/s (default: the default of PrescribedAtmosphere), and <Ri_c> the critical Richardson
+# number of the `sqrt_cutoff` configuration (default: the default of QuadraticCutoffStableFunction); given values are
+# appended to the output names as `_minwind<value>` and `_ric<value>`. Terrarium is loaded from the active environment,
 # so the same script can run any checkout or worktree via `--project=<worktree>/experiments/diagnostics`. The script
 # writes the hourly series of all configurations to outputs/column_<scenario>_<vegetation>.jld2 and a figure and a table
 # of the fluxes to plots/column_<scenario>_<vegetation>.{png,md} next to this script. The first day is treated as
@@ -25,13 +28,13 @@
 #
 #   scenario       T̄ (°C)  ΔT (K)  S_max (W/m²)  h_rise  ε     RH    ū (m/s)  Δu (m/s)  initial soil T (°C)
 #   summer_windy    15      6       800           6       0.80  0.6   2.5      1.5       15
-#   summer_calm     15      6       800           6       0.80  0.6   0.5      0.4       15
+#   summer_calm     15      6       800           6       0.80  0.6   1.0      0.0       15
 #   winter_windy    −8      3       250           9       0.65  0.8   2.5      1.5       −8
-#   winter_calm     −8      3       250           9       0.65  0.8   0.4      0.3       −8
+#   winter_calm     −8      3       250           9       0.65  0.8   1.0      0.0       −8
 #
-# The winter scenario (clear sky, short days, near-calm wind between 0.1 and 0.7 m/s) gives strongly stable nights,
-# where the stable branches of the stability functions matter; `winter_windy` differs from it only in the wind (as in
-# `summer_windy`, between 1 and 4 m/s).
+# The calm scenarios have a constant wind of 1 m/s. The winter scenarios (clear sky, short days) give strongly stable
+# nights, where the stable branches of the stability functions matter; `winter_windy` differs from `winter_calm` only
+# in the wind (as in `summer_windy`, between 1 and 4 m/s).
 #
 # Aerodynamics configurations (`PrescribedAtmosphere` defaults otherwise, i.e. a reference height of 10 m):
 #
@@ -42,8 +45,11 @@
 #   sqrt             BulkRichardsonAerodynamics with the defaults (SquareRootUnstableFunction, no stable correction)
 #   linear           BulkRichardsonAerodynamics with LinearUnstableFunction, no stable correction
 #   sqrt_cutoff      BulkRichardsonAerodynamics with SquareRootUnstableFunction and QuadraticCutoffStableFunction
-#   louis            BulkRichardsonAerodynamics with LouisUnstableFunction and LouisStableFunction (Louis et al. 1982)
-#   sqrt_louis       BulkRichardsonAerodynamics with SquareRootUnstableFunction and LouisStableFunction
+#   sqrt_inv1        BulkRichardsonAerodynamics with SquareRootUnstableFunction and InverseLinearStableFunction, f_s = 1
+#   sqrt_inv5        as sqrt_inv1 with f_s = 5
+#   sqrt_inv20       as sqrt_inv1 with f_s = 20
+#
+# The f_s values of the inverse-linear stable function are a sweep for comparison, not calibrated values.
 #
 # All BulkRichardsonAerodynamics configurations use the default floor on the exchange coefficient, Cₕ ≥ 1e−5.
 #
@@ -65,16 +71,18 @@ const z₀ₕ = 0.01 * exp(-2)
 
 scenarios = Dict(
     "summer_windy" => (T̄ = 15.0, ΔT = 6.0, S_max = 800.0, h_rise = 6.0, ε = 0.8, RH = 0.6, ū = 2.5, Δu = 1.5, T_soil = 15.0),
-    "summer_calm" => (T̄ = 15.0, ΔT = 6.0, S_max = 800.0, h_rise = 6.0, ε = 0.8, RH = 0.6, ū = 0.5, Δu = 0.4, T_soil = 15.0),
+    "summer_calm" => (T̄ = 15.0, ΔT = 6.0, S_max = 800.0, h_rise = 6.0, ε = 0.8, RH = 0.6, ū = 1.0, Δu = 0.0, T_soil = 15.0),
     "winter_windy" => (T̄ = -8.0, ΔT = 3.0, S_max = 250.0, h_rise = 9.0, ε = 0.65, RH = 0.8, ū = 2.5, Δu = 1.5, T_soil = -8.0),
-    "winter_calm" => (T̄ = -8.0, ΔT = 3.0, S_max = 250.0, h_rise = 9.0, ε = 0.65, RH = 0.8, ū = 0.4, Δu = 0.3, T_soil = -8.0),
+    "winter_calm" => (T̄ = -8.0, ΔT = 3.0, S_max = 250.0, h_rise = 9.0, ε = 0.65, RH = 0.8, ū = 1.0, Δu = 0.0, T_soil = -8.0),
 )
 scenario_choice = length(ARGS) >= 1 ? ARGS[1] : "summer_windy"
 vegetation_choice = length(ARGS) >= 2 ? ARGS[2] : "none"
 ndays = length(ARGS) >= 3 ? parse(Int, ARGS[3]) : 5
+min_windspeed = length(ARGS) >= 4 ? parse(Float64, ARGS[4]) : PrescribedAtmosphere(NF).min_windspeed
+critical_richardson_number = length(ARGS) >= 5 ? parse(Float64, ARGS[5]) : QuadraticCutoffStableFunction(NF).critical_richardson_number
 haskey(scenarios, scenario_choice) || error("unknown scenario $scenario_choice; choose one of $(join(keys(scenarios), ", "))")
 const scenario = scenarios[scenario_choice]
-name = "column_$(scenario_choice)_$(vegetation_choice)"
+name = "column_$(scenario_choice)_$(vegetation_choice)" * (length(ARGS) >= 4 ? "_minwind$(ARGS[4])" : "") * (length(ARGS) >= 5 ? "_ric$(ARGS[5])" : "")
 outfile = joinpath(@__DIR__, "outputs", "$name.jld2")
 plotdir = joinpath(@__DIR__, "plots")
 mkpath(dirname(outfile))
@@ -122,7 +130,7 @@ forcing = (
     snowfall = (forcing_series(t -> 0.0), u"m/s"),
 )
 atmospheric_inputs = [InputSource(fts; name, units) for (name, (fts, units)) in pairs(forcing)]
-resistance_input = InputSource(forcing_series(t -> 1 / (Cₕₙ * max(wind_speed(t), 0.1))); name = :aerodynamic_resistance, units = u"s/m")
+resistance_input = InputSource(forcing_series(t -> 1 / (Cₕₙ * max(wind_speed(t), min_windspeed))); name = :aerodynamic_resistance, units = u"s/m")
 
 configurations = [
     "constant" => ConstantAerodynamics(NF),
@@ -130,9 +138,10 @@ configurations = [
     "neutral" => BulkRichardsonAerodynamics(NF; stability_function = PiecewiseStabilityFunction(NF; unstable = SquareRootUnstableFunction(NF; unstable_coefficient = 0))),
     "sqrt" => BulkRichardsonAerodynamics(NF),
     "linear" => BulkRichardsonAerodynamics(NF; stability_function = PiecewiseStabilityFunction(NF; unstable = LinearUnstableFunction(NF))),
-    "sqrt_cutoff" => BulkRichardsonAerodynamics(NF; stability_function = PiecewiseStabilityFunction(NF; stable = QuadraticCutoffStableFunction(NF))),
-    "louis" => BulkRichardsonAerodynamics(NF; stability_function = PiecewiseStabilityFunction(NF; unstable = LouisUnstableFunction(NF), stable = LouisStableFunction(NF))),
-    "sqrt_louis" => BulkRichardsonAerodynamics(NF; stability_function = PiecewiseStabilityFunction(NF; stable = LouisStableFunction(NF))),
+    "sqrt_cutoff" => BulkRichardsonAerodynamics(NF; stability_function = PiecewiseStabilityFunction(NF; stable = QuadraticCutoffStableFunction(NF; critical_richardson_number))),
+    "sqrt_inv1" => BulkRichardsonAerodynamics(NF; stability_function = PiecewiseStabilityFunction(NF; stable = InverseLinearStableFunction(NF; stable_factor = 1))),
+    "sqrt_inv5" => BulkRichardsonAerodynamics(NF; stability_function = PiecewiseStabilityFunction(NF; stable = InverseLinearStableFunction(NF; stable_factor = 5))),
+    "sqrt_inv20" => BulkRichardsonAerodynamics(NF; stability_function = PiecewiseStabilityFunction(NF; stable = InverseLinearStableFunction(NF; stable_factor = 20))),
 ]
 
 initializers = (
@@ -148,7 +157,7 @@ function run_configuration(aerodynamics)
     soil = SoilEnergyWaterCarbon(NF; hydrology = SoilHydrology(NF, RichardsEq()))
     vegetation = vegetation_choice == "prescribed" ? PrescribedVegetation(NF) :
         vegetation_choice == "none" ? nothing : error("unknown vegetation $vegetation_choice")
-    atmosphere = PrescribedAtmosphere(NF; aerodynamics)
+    atmosphere = PrescribedAtmosphere(NF; aerodynamics, min_windspeed)
     model = LandModel(grid; soil, snow = nothing, vegetation, atmosphere)
     inputs = aerodynamics isa PrescribedAerodynamicResistance ?
         InputSources(atmospheric_inputs..., resistance_input) : InputSources(atmospheric_inputs...)
@@ -182,7 +191,7 @@ jldsave(outfile; scenario_choice, vegetation_choice, ndays, Cₕₙ, results = D
 function richardson_number(series)
     Tₐ = series[:air_temperature]
     Tₛ = series[:skin_temperature]
-    V = max.(series[:windspeed], 0.1)
+    V = max.(series[:windspeed], min_windspeed)
     return 9.80665 * z_ref .* (Tₐ .- Tₛ) ./ ((Tₐ .+ 273.15) .* V .^ 2)
 end
 

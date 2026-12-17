@@ -182,9 +182,11 @@ F_s = \\frac{1}{1 + f_s Ri}
 
 for the bulk Richardson number `Ri ≥ 0`. This is the stable branch of the code of CLIMBER-X
 ([willeitEarthSystemModel2022](@cite); `surface_par_lnd.f90` of `climber-x` commit `8914c70`) with a nonzero
-`f_s`, which CLIMBER-X sets to zero. There is no default for `stable_factor`: no value is established for
-the definition of `Ri` used here, which is proportional to the reference height. Like the other parameters of
-the stability functions, `f_s` is empirical and needs to be calibrated for the forcing reference height used.
+`f_s`, which CLIMBER-X sets to zero. No published value is established for the definition of `Ri` used here, which
+is proportional to the reference height. The default `f_s = 1` is not taken from a publication: it was chosen as a
+moderate stable reduction after comparing `f_s` = 1, 5, and 20 in idealized single-column diagnostics at the default
+reference height of 10 m. Like the other parameters of the stability functions, `f_s` is empirical and needs to be
+calibrated for the forcing reference height used.
 
 Properties:
 $FIELDS
@@ -194,7 +196,7 @@ $FIELDS
 """
 @parameterized @kwdef struct InverseLinearStableFunction{NF} <: AbstractStableFunction{NF}
     "Factor of the stable reduction (dimensionless)"
-    @param stable_factor::NF (bounds = Positive,)
+    @param stable_factor::NF = 1 (bounds = Positive,)
 end
 
 InverseLinearStableFunction(::Type{NF}; kwargs...) where {NF} = InverseLinearStableFunction{NF}(; kwargs...)
@@ -208,13 +210,14 @@ Stable branch of a [`PiecewiseStabilityFunction`](@ref) with the quadratic cutof
 F_s = \\left(1 - \\frac{\\min(Ri, Ri_c)}{Ri_c}\\right)^2
 ```
 
-for the bulk Richardson number `Ri ≥ 0` and the critical bulk Richardson number `Ri_c`. This is the stable
-factor of the `BulkRichardsonDrag` of SpeedyWeather.jl, which follows [friersonGrayRadiationAquaplanetMoist2006](@cite).
-For `Ri ≥ Ri_c` the factor is zero, so the exchange coefficient vanishes and the aerodynamic resistance is infinite.
-The default `Ri_c = 10` is the value of SpeedyWeather's `BulkRichardsonDrag`, where it refers to the Richardson number
-at the height of the lowest model level, which varies between grid cells, with virtual temperatures.
-`Ri` here is proportional to the reference height of the atmosphere, so the equivalent value would scale with the ratio
-of the two heights. `Ri_c` is empirical and may need to be recalibrated for other forcing reference heights.
+for the bulk Richardson number `Ri ≥ 0` and the critical bulk Richardson number `Ri_c`. This is the stable factor of
+the drag coefficient of [friersonGrayRadiationAquaplanetMoist2006](@cite), Eqs. (13)–(14), and the default
+`Ri_c = 1` is their value ("critical Richardson number for stable mixing cutoff", Table 1). For `Ri ≥ Ri_c` the factor
+is zero, so the exchange coefficient drops to the `minimum_exchange_coefficient` of
+[`BulkRichardsonAerodynamics`](@ref). In [friersonGrayRadiationAquaplanetMoist2006](@cite), `Ri` is evaluated at the
+lowest model level with virtual potential temperatures, whereas `Ri` here is evaluated at the reference height of the
+atmosphere and is proportional to it, so `Ri_c` is empirical and may need to be recalibrated for other forcing
+reference heights.
 
 Properties:
 $FIELDS
@@ -224,7 +227,7 @@ $FIELDS
 """
 @parameterized @kwdef struct QuadraticCutoffStableFunction{NF} <: AbstractStableFunction{NF}
     "Critical bulk Richardson number above which the exchange vanishes (dimensionless)"
-    @param critical_richardson_number::NF = 10 (bounds = Positive,)
+    @param critical_richardson_number::NF = 1 (bounds = Positive,)
 end
 
 QuadraticCutoffStableFunction(::Type{NF}; kwargs...) where {NF} = QuadraticCutoffStableFunction{NF}(; kwargs...)

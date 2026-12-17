@@ -102,8 +102,8 @@ end
     @test isempty(Terrarium.variables(aerodynamics))
     prescribed = BulkRichardsonAerodynamics(NF; surface_roughness = PrescribedSurfaceRoughness(NF))
     @test map(Terrarium.varname, Terrarium.variables(prescribed)) == (:momentum_roughness_length, :heat_roughness_length)
-    # parameters of the stability functions are required for the inverse-linear form
-    @test_throws UndefKeywordError InverseLinearStableFunction(NF)
+    # the inverse-linear form defaults to f_s = 1
+    @test InverseLinearStableFunction(NF).stable_factor == 1
     @test InverseLinearStableFunction(NF; stable_factor = 2).stable_factor == 2
     # the new types are isbits so that they can be passed to GPU kernels
     for aero in (
@@ -174,9 +174,11 @@ end
         # the default f_u = 20 at z_ref = 10 m reproduces CLIMBER-X's f_u = 2 at 100 m (same product f_u z_ref)
         @test lin_unstable.unstable_factor * 10 == 2 * 100
         @test Terrarium.stable_factor(inv_stable, 2.0) ≈ 1 / 7
-        @test Terrarium.stable_factor(quad_stable, 5.0) ≈ 0.25
-        @test Terrarium.stable_factor(quad_stable, 10.0) == 0
-        @test Terrarium.stable_factor(quad_stable, 25.0) == 0
+        # default Ri_c = 1 of Frierson et al. (2006)
+        @test quad_stable.critical_richardson_number == 1
+        @test Terrarium.stable_factor(quad_stable, 0.5) ≈ 0.25
+        @test Terrarium.stable_factor(quad_stable, 1.0) == 0
+        @test Terrarium.stable_factor(quad_stable, 2.5) == 0
         # Louis et al. (1982), Eqs. (111) and (113) of Beljaars (1992) with b = c = d = 5, evaluated by hand:
         # C = 3bc κ² √(1 + z/z₀ₘ) / ln(1 + z/z₀ₘ)² = 7.9542 for z = 10 m, z₀ₘ = 0.01 m, κ = 0.4
         @test Terrarium.unstable_factor(louis_unstable, -1.0, Cₕₙ, z, z₀ₘ, κ) ≈ 2.675183916331304 rtol = 1.0e-12
@@ -262,7 +264,7 @@ end
     # with the default floor, the exchange coefficient drops to its minimum and the flux stays finite and downward
     aerodynamics = BulkRichardsonAerodynamics(NF; stability_function)
     setup = build_aerodynamics_test_state(NF, aerodynamics; kwargs...)
-    @test richardson_at(setup) > 10
+    @test richardson_at(setup) > stability_function.stable.critical_richardson_number
     @test drag_coefficient_at(setup) == aerodynamics.minimum_exchange_coefficient == 1.0e-5
     @test isfinite(resistance_at(setup))
     @test sensible_heat_flux_at(setup) < 0
