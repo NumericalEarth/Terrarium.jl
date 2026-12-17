@@ -268,6 +268,16 @@ end
 Compute unscaled `transpiration`, `evaporation_ground`, and `evaporation_canopy` fluxes on `grid` at the
 skin temperature in `fields`, with conductances evaluated at that skin temperature (see
 [`compute_evapotranspiration_conductances`](@ref)). Following the implementation of PALADYN, `Qh_can` is clamped to be strictly positive (no canopy dew formation).
+
+The humidity difference of the ground evaporation is blended with the canopy cover fraction `f_v` (see
+[`canopy_cover_fraction`](@ref)),
+
+    Δq_g = f_v Δq(T_g) + (1 − f_v) Δq(Tₛ),
+
+with the ground temperature `T_g` under the canopy and the skin temperature `Tₛ` where there is none, so that without
+canopy (`f_v = 0`) the ground evaporation is that of [`BareGroundEvaporation`](@ref). PALADYN uses `Δq(T_g)` throughout;
+with `Δq(T_g)` fixed during the skin temperature solve, the ground evaporation without canopy grows with the conductance
+at the skin temperature and has no counterpart that limits it.
 """
 @propagate_inbounds function compute_surface_humidity_fluxes(
         i, j, grid, fields,
@@ -285,7 +295,11 @@ skin temperature in `fields`, with conductances evaluated at that skin temperatu
 
     # Compute specific humidity differences
     Δqs = compute_specific_humidity_difference(i, j, grid, fields, atmos, constants, Ts) # humidity difference between canopy and atmosphere
-    Δqg = compute_specific_humidity_difference(i, j, grid, fields, atmos, constants, Tg) # humidity difference between ground and canopy
+    Δqg_can = compute_specific_humidity_difference(i, j, grid, fields, atmos, constants, Tg) # humidity difference between ground and canopy
+    # Blend the ground humidity difference with the canopy cover: at the ground temperature under the canopy and at the
+    # skin temperature, as for bare ground, where there is none
+    f_v = canopy_cover_fraction(i, j, grid, fields, evapotranspiration)
+    Δqg = f_v * Δqg_can + (1 - f_v) * Δqs
 
     # Compute the kinematic surface humidity fluxes for each component; negative values of Δq result in deposition
     Qh_gnd = humidity_flux(evapotranspiration, Δqg, g_gnd)
@@ -339,13 +353,30 @@ the vegetation process.
         evapotranspiration::PALADYNCanopyEvapotranspiration{NF}
     ) where {NF}
     @inbounds let
-        LAI = max(fields.leaf_area_index[i, j], zero(NF))
-        SAI = max(fields.stem_area_index[i, j], zero(NF))
         Vₐ = windspeed(i, j, grid, fields, atmos)
         C = evapotranspiration.C_can  # drag coefficient for the canopy
-        rₐ_can = (1 - exp(-LAI - SAI)) / (C * Vₐ)
+        f_v = canopy_cover_fraction(i, j, grid, fields, evapotranspiration)
+        rₐ_can = f_v / (C * Vₐ)
         return rₐ_can
     end
+end
+
+"""
+    $TYPEDSIGNATURES
+
+Canopy cover fraction `f_v = 1 − exp(−LAI − SAI)` at grid cell `i, j`, from the leaf and stem area index in `fields`
+(negative values are treated as zero). It weights the ground-to-canopy aerodynamic resistance (see
+[`aerodynamic_resistance`](@ref)) and the humidity difference of the ground evaporation (see
+[`compute_surface_humidity_fluxes`](@ref)).
+"""
+@propagate_inbounds function canopy_cover_fraction(
+        i, j, grid, fields,
+        ::PALADYNCanopyEvapotranspiration{NF}
+    ) where {NF}
+    LAI = max(fields.leaf_area_index[i, j], zero(NF))
+    SAI = max(fields.stem_area_index[i, j], zero(NF))
+    f_v = 1 - exp(-LAI - SAI)
+    return f_v
 end
 
 """

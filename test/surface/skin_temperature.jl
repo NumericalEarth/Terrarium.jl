@@ -405,7 +405,9 @@ end
         rₐ = Terrarium.aerodynamic_resistance(1, 1, grid, state, constants, atmosphere)
         rₐ_can = Terrarium.aerodynamic_resistance(1, 1, grid, state, atmosphere, evtr)
         Δq_s = Terrarium.compute_specific_humidity_difference(1, 1, grid, state, atmosphere, constants, Tₛ)
-        Δq_g = Terrarium.compute_specific_humidity_difference(1, 1, grid, state, atmosphere, constants, Tg)
+        # ground humidity difference blended with the canopy cover, at the ground temperature under the canopy
+        f_v = 1 - exp(-state.leaf_area_index[1, 1] - state.stem_area_index[1, 1])
+        Δq_g = f_v * Terrarium.compute_specific_humidity_difference(1, 1, grid, state, atmosphere, constants, Tg) + (1 - f_v) * Δq_s
         # conductances recomputed from the stored factors and the aerodynamic resistance at the solved skin temperature
         g_gnd = β / (rₐ + rₐ_can)
         g_can = f_can / rₐ
@@ -680,6 +682,93 @@ end
                     windspeed = wind,
                     snow_water_equivalent,
                     skin_temperature_seed = seed,
+                )
+            end
+        end
+    end
+end
+
+@testset "PALADYNCanopyEvapotranspiration: ground humidity difference blended with the canopy cover" begin
+    NF = Float64
+    grid = ColumnGrid(CPU(), NF, ExponentialSpacing(N = 10))
+    atmosphere = Terrarium.PrescribedAtmosphere(NF; aerodynamics = Terrarium.BulkRichardsonAerodynamics(NF))
+    soil = SoilEnergyWaterCarbon(NF; hydrology = SoilHydrology(NF, RichardsEq()))
+    # ground colder than the air, as in the cases where the ground evaporation at the ground temperature runs away
+    inputs = (
+        surface_shortwave_down = 300.0, surface_longwave_down = 400.0, air_pressure = 101_325,
+        air_temperature = 10.0, relative_humidity = 0.7, ground_temperature = 8.5, windspeed = 2.0,
+    )
+    model_bare = LandModel(grid; soil, atmosphere, vegetation = nothing)
+    state_bare = StateVariables(model_bare)
+    test_skin_temperature_solve!(state_bare, grid, model_bare; inputs...)
+    evtr_bare = Terrarium.get_evapotranspiration(model_bare.surface_hydrology)
+    interception_bare = Terrarium.get_canopy_interception(model_bare.surface_hydrology)
+    Tₛ = state_bare.skin_temperature[1, 1]
+    Qh_bare = Terrarium.compute_surface_humidity_fluxes(1, 1, grid, state_bare, evtr_bare, interception_bare, model_bare.constants, atmosphere)
+    for LAI in (0.0, 0.1, 0.5, 2.0, 10.0)
+        model = LandModel(grid; soil, atmosphere, vegetation = PrescribedVegetation(NF))
+        state = StateVariables(model)
+        set!(state.stem_area_index, zero(NF))
+        test_skin_temperature_solve!(state, grid, model; inputs..., leaf_area_index = LAI)
+        # evaluate both schemes at the same skin temperature
+        set!(state.skin_temperature, Tₛ)
+        constants = model.constants
+        evtr = Terrarium.get_evapotranspiration(model.surface_hydrology)
+        interception = Terrarium.get_canopy_interception(model.surface_hydrology)
+        Qh_gnd, _, _ = Terrarium.compute_surface_humidity_fluxes(1, 1, grid, state, evtr, interception, constants, atmosphere)
+        @test Terrarium.canopy_cover_fraction(1, 1, grid, state, evtr) ≈ 1 - exp(-LAI)
+        if LAI == 0
+            # without canopy, the ground evaporation is that of bare ground
+            @test state.ground_evaporation_resistance_factor[1, 1] == state_bare.ground_evaporation_resistance_factor[1, 1]
+            @test Qh_gnd ≈ Qh_bare rtol = 1.0e-12
+        end
+        # the difference from the ground evaporation at the ground temperature is bounded by exp(-LAI - SAI)
+        β = state.ground_evaporation_resistance_factor[1, 1]
+        rₐ = Terrarium.aerodynamic_resistance(1, 1, grid, state, constants, atmosphere)
+        rₐ_can = Terrarium.aerodynamic_resistance(1, 1, grid, state, atmosphere, evtr)
+        g_gnd = β / (rₐ + rₐ_can)
+        Δq_s = Terrarium.compute_specific_humidity_difference(1, 1, grid, state, atmosphere, constants, Tₛ)
+        Δq_g = Terrarium.compute_specific_humidity_difference(1, 1, grid, state, atmosphere, constants, state.ground_temperature[1, 1])
+        @test abs(Qh_gnd - Δq_g * g_gnd) <= exp(-LAI) * abs(Δq_s - Δq_g) * g_gnd * (1 + 1.0e-12)
+    end
+end
+
+@testset "Implicit skin temperature: PALADYN ground evaporation in calm saturated air" begin
+    # Bare saturated soil under saturated air with the ground colder than the air, at low wind speed: inputs of the stress
+    # test (snow free, bare saturated soil) that did not converge with `BulkRichardsonAerodynamics` while the ground
+    # evaporation used the humidity difference at the ground temperature regardless of the canopy cover.
+    # (shortwave down, longwave down, air temperature, ground temperature, wind speed)
+    conditions = (
+        (50.0, 400.0, 10.0, 8.5, 0.1),
+        (300.0, 400.0, 40.0, 37.0, 1.0),
+        (1000.0, 100.0, 40.0, 37.0, 0.1),
+        (1000.0, 400.0, 40.0, 37.0, 0.1),
+    )
+    grid = ColumnGrid(CPU(), Float64, UniformSpacing(Δz = 0.01, N = 100))
+    NF = eltype(grid)
+    # reference heights of 10 m (the default) and of the lowest level of SpeedyWeather's Frierson σ coordinates; the
+    # linear unstable function is CLIMBER-X's f_u = 2 at 100 m rescaled to the reference height
+    @testset "z_ref = $z_ref m" for z_ref in (10.0, 169.13)
+        unstable = Terrarium.LinearUnstableFunction(NF; unstable_factor = 200 / z_ref)
+        stable = Terrarium.InverseLinearStableFunction(NF; stable_factor = 5.0)
+        aerodynamics = Terrarium.BulkRichardsonAerodynamics(NF; stability_function = Terrarium.PiecewiseStabilityFunction(NF; unstable, stable))
+        atmosphere = Terrarium.PrescribedAtmosphere(NF; altitude = z_ref, aerodynamics)
+        soil = SoilEnergyWaterCarbon(NF; hydrology = SoilHydrology(NF, RichardsEq()))
+        model = LandModel(grid; soil, snow = SingleLayerSnow(NF), vegetation = PrescribedVegetation(NF), atmosphere)
+        state = initialize(model).state
+        # without canopy and from a sparse to a dense canopy
+        @testset "LAI = $LAI" for LAI in (0.0, 0.1, 0.5, 2.0)
+            for (SW, LW, T_air, T_ground, wind) in conditions, pres in (90_000, 101_325, 105_000)
+                test_skin_temperature_solve!(
+                    deepcopy(state), grid, model;
+                    surface_shortwave_down = SW,
+                    surface_longwave_down = LW,
+                    air_pressure = pres,
+                    air_temperature = T_air,
+                    relative_humidity = 1.0,
+                    ground_temperature = T_ground,
+                    windspeed = wind,
+                    leaf_area_index = LAI,
                 )
             end
         end

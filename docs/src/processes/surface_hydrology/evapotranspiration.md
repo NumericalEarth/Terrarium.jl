@@ -136,6 +136,16 @@ Q_{h,\text{ground}} = \beta \frac{\Delta q}{r_a + r_e} \quad \text{[m/s]},
 
 where $\beta$ is the ground evaporation resistance factor (0 to 1) (-), $r_a$ is aerodynamic resistance (s/m), and $r_e$ is the aerodynamic resistance between ground and canopy (s/m).
 
+The humidity difference of the ground evaporation is blended with the canopy cover fraction $f_v = 1 - \exp(-\text{LAI} - \text{SAI})$, which also scales $r_e$,
+
+```math
+\begin{equation}
+\Delta q_g = f_v \, \Delta q(T_g) + (1 - f_v) \, \Delta q(T_s),
+\end{equation}
+```
+
+with the ground temperature $T_g$ (top soil or snow layer) under the canopy and the skin temperature $T_s$ where there is none. Without canopy ($f_v = 0$), the ground evaporation equals that of [`BareGroundEvaporation`](@ref) with the same resistance factor $\beta$; under a dense canopy ($f_v \to 1$), it approaches the PALADYN form, which uses $\Delta q(T_g)$ throughout. The blending is a Terrarium modification: since $T_g$ is fixed during the skin temperature solve, $\Delta q(T_g)$ without canopy would leave the ground evaporation growing with the conductance at the candidate skin temperature, without a counterpart that limits it, which can prevent the solve from converging with [`BulkRichardsonAerodynamics`](@ref) at low wind speeds.
+
 The ground evaporation vapor conductance is computed as
 ```math
 \begin{equation}
@@ -246,6 +256,12 @@ canopy_evaporation_conductance
 
 ```@docs; canonical = false
 ground_evaporation_conductance
+```
+
+### Canopy cover fraction
+
+```@docs; canonical = false
+canopy_cover_fraction
 ```
 
 ## Ground resistance parameterizations

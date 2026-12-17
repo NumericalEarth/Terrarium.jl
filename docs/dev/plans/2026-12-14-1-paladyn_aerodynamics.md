@@ -1,6 +1,6 @@
 # Prescribed and stability-dependent aerodynamic resistance following PALADYN
 
-> Status: **in progress**. Phase 1 and Revisions 1–8 committed; the cold-snow SEB testset of Revision 8 fails for the quadratic cutoff (non-monotonic residual, see Revision 8).
+> Status: **in progress**. Phase 1 and Revisions 1–9 committed (Revision 9: blended ground humidity difference of `PALADYNCanopyEvapotranspiration`); the cold-snow SEB testset of Revision 8 fails for the quadratic cutoff (non-monotonic residual, see Revision 8).
 
 Date of initial draft: 2026-12-14
 
@@ -102,7 +102,7 @@ The plan makes no prediction of the sign or magnitude of the change in sensible 
 
 ### The PALADYN scheme as implemented in CLIMBER-X
 
-Source: `climber-x` at commit `8914c70` (local checkout `/p/projects/ou/labs/ai/brian/repos/climber-x`), `src/lnd/surface_par_lnd.f90`, subroutine `resist_aer` (lines 738–855).
+Source: `climber-x` at commit `8914c70`, `src/lnd/surface_par_lnd.f90`, subroutine `resist_aer` (lines 738–855).
 Parameters: `nml/lnd_par.nml` lines 28–49 and 264–265, read in `src/lnd/lnd_params.f90:700-712` and `:848`.
 
 For each surface type $n$ with a nonzero area fraction:
@@ -792,3 +792,103 @@ Before this revision, the stress test was rerun in a scratch script (not committ
 - Result: with the defaults, the no-correction and inverse-linear branches pass all cases; the quadratic cutoff fails 29 of 10005 tests in 13 configurations (9 polar-night cases at 3 m s⁻¹ and the seeds −77, −87, −92, and −97 °C of the seed sweep).
   A scan of the snow-tile residual (scratch, not committed) shows one root per failing configuration in −110 to 0 °C but a non-monotonic residual: under the cutoff, `H` at fixed wind peaks at `Ri = Ri_c/3` and decreases beyond, and the default Newton solver (10 iterations, no bracketing) stalls at a local extremum of the residual or moves away from the root.
   The failing testset is committed as is; a fix (bracketing or a monotonic stable branch) is not part of this revision.
+
+### Revision 9 (2026-12-17, Claude Opus 5.5, from the OnlineDownscaling project)
+
+> Write your findings and recommended fix (blending) to the aerodynamics PR implementation plan in the corresponding worktree in Terrarium. The other agent will pick it up from there.
+
+Status: approved by the reviewer and implemented (see "Implementation" at the end of this revision).
+This revision records findings from the OnlineDownscaling project, which runs this branch (`895833bcc`) in coupled SpeedyWeather–Terrarium simulations, and proposes a fix in the PALADYN ground evaporation that the remaining stress-test failures point to.
+
+#### Configuration tested
+
+The SEB stress tests of `test/surface/skin_temperature.jl` (the five LandModel cases), plus cases 1–3 of Revision 8, were reproduced in OnlineDownscaling's `test/seb_stress.jl` and `test/seb_stress_setup.jl` on the land model of its runs (`land_processes` in `scripts/simulations/land_setup.jl`):
+- Float32; `ColumnGrid` with `ExponentialSpacing(N = 30, Δz_min = 0.05)`;
+- `SoilGridsStratigraphy` with `SoilPorositySURFEX`, `SoilHydrology(NF)` (Richards), `PrescribedVegetation`, the default `SingleLayerSnow` and `SurfaceEnergyBalance` (default solver, `RootSolver` with 10 Newton iterations);
+- `PrescribedAtmosphere(altitude = 169.13)`, the height of SpeedyWeather's lowest Frierson σ level;
+- `BulkRichardsonAerodynamics` with `LinearUnstableFunction(unstable_factor = 200/169.13)` (CLIMBER-X's f_u = 2 at 100 m rescaled) and, in turn, `QuadraticCutoffStableFunction(Ri_c = 10)`, `InverseLinearStableFunction(f_s = 100/169.13)`, and `InverseLinearStableFunction(f_s = 5)`;
+- for comparison, `ConstantAerodynamics`.
+
+Unlike Revision 8, the snow temperature is set to the ground temperature in cases 1–3, the snow water equivalent is varied (0, 0.1, 0.5 m) in cases 1 and 3, and every case is solved once and then 6 more times from its own solution.
+An added check bounds the skin temperature of each tile when SW↓ = 0 between the coldest of air, ground, snow, and (LW↓/σ)^(1/4) and the warmest of air, ground, and snow, with a 1 K margin (derived, not from a reference).
+
+Logs, scripts, and outputs are in the OnlineDownscaling project under `data/analysis/trials/trial1yr_bulkri/` (`seb_stress_tests*.log`, `skin_failure_conditions.txt`) and `data/analysis/seb_stress/`.
+
+#### Findings
+
+1. Quadratic cutoff (Ri_c = 10, z_ref = 169 m): reproduces the failure of the coupled runs.
+   Polar night, LW↓ 60 W m⁻², air −45 °C, ground and snow −50 °C, wind 5 m s⁻¹, SWE 0.5 m: the snow tile ends at −109.2 °C (RH 1.0) or at the 0 °C limit (RH 0.5).
+   At the median forcing before the failures in the coupled runs (LW↓ 67 W m⁻², air −52 °C, ground −50 °C, wind 5 m s⁻¹), the snow-tile residual has three roots (−83.5, −75.0, −66.5 °C), consistent with Revision 8: `d(ΔT F)/dΔT = (1 − r)(1 − 3r)` with `r = Ri/Ri_c` is negative for `Ri_c/3 < Ri < Ri_c`, and the coupled-run failures start at Ri 8.0–9.3 (interquartile range).
+2. Inverse-linear stable function: one root at both failure medians; no skin temperature outside (−100, 100) °C, no bound violation, and no failure of the repeated solves.
+   With f_s = 5, all polar-night cases pass with 10 iterations in Float32; with f_s = 100/169.13 = 0.59, 27 fail the snow-tile convergence check at 10, 50, and 100 iterations.
+3. Remaining failures with f_s = 5 (671 of 161,914 tests), all convergence checks:
+   - Snow-tile convergence (605, both aerodynamics schemes, 222 of them with `ConstantAerodynamics`): residual at most 0.015 K, energy imbalance at most 0.012 W m⁻² (median 0.0007 W m⁻²); the check is in K and the snow conduction factor `d/(2κ)` is 0.08–6.1 K per W m⁻². Float32 resolution, negligible.
+   - Snow-free tile, final check of `test_skin_temperature_solve!` (66, `BulkRichardsonAerodynamics` only): re-solved, 26 converge in Float32 with 100 iterations, 43 in Float64 with 10, 54 in Float64 with 100 (`resolve_failed_cases.txt`). The 54 are iteration and Float32 limits (residuals mostly 3.5e-4 to 4e-3 K, up to about 0.2 W m⁻²).
+   - The other 12 do not converge in Float64 with 100 iterations (imbalance up to 612 W m⁻²): all are "Snow free, bare saturated soil" with RH 1.0, wind 0.1 or 1 m s⁻¹, ground 1.5–3 K colder than the air, and SW↓ 50–1000 W m⁻², at all three pressures.
+
+#### Cause of the 12 non-converging cases
+
+`compute_surface_humidity_fluxes` for `PALADYNCanopyEvapotranspiration` (`canopy_evapotranspiration.jl:281-293`) evaluates the ground evaporation as `Qh_gnd = Δq(T_g) g_gnd`: the humidity difference at the ground temperature `T_g` (the top soil layer, fixed during the skin solve) and the conductance `g_gnd = β/(rₐ + rₐ_can)` at the skin temperature, through `rₐ(Ri(T_s))`.
+With saturated air and `T_g < T_air`, `Δq(T_g) < 0` (deposition onto the ground) and does not change with `T_s`, while `g_gnd` grows with `T_s` on the unstable side.
+With LAI = SAI = 0, `rₐ_can = (1 − exp(−LAI − SAI))/(C_can V) = 0`, so nothing limits `g_gnd`; at 0.1 m s⁻¹ and z_ref = 169 m, Ri changes by about 530 per K of `T_s − T_air`, and `F_u = 1 + f_u |Ri|` by about 600 per K.
+A residual scan in Float64 (`scan_case.txt`) shows the latent heat flux at 0.1 m s⁻¹, air 40 °C, ground 37 °C, SW↓ 1000 W m⁻²: −0.016 W m⁻² for `T_s < T_air` (stable, `C_h` near the floor), −70 W m⁻² at `T_s = T_air + 0.05` K, −2736 W m⁻² at `+2` K; the residual decreases monotonically from −15 K and has no root within ±2 K of the air temperature.
+Of the three scanned cases, two have no root in ±2 K and one a root at +1.4 K that the solver does not reach.
+With `ConstantAerodynamics`, `g_gnd` does not depend on `T_s` and these cases converge.
+
+`BareGroundEvaporation` (`bare_ground_evaporation.jl:188-190`) uses `Δq(T_s)`, as asserted by the "Bare ground" testset of "vapor conductances at the solved skin temperature".
+`PALADYNCanopyEvapotranspiration` uses `Δq(T_g)` for the ground under the canopy, also where there is no canopy (LAI = SAI = 0), which is every column of the OnlineDownscaling runs without vegetation, since they use `PrescribedVegetation` everywhere.
+
+#### Proposed fix: blend the ground humidity difference with the canopy cover
+
+In `compute_surface_humidity_fluxes` for `PALADYNCanopyEvapotranspiration`, replace `Δq(T_g)` in the ground evaporation by
+
+$$\Delta q_g = f_v\, \Delta q(T_g) + (1 - f_v)\, \Delta q(T_s), \qquad f_v = 1 - \exp(-\mathrm{LAI} - \mathrm{SAI}),$$
+
+the cover weight that `aerodynamic_resistance(..., ::PALADYNCanopyEvapotranspiration)` already uses for `rₐ_can` (`canopy_evapotranspiration.jl:346`).
+- Without canopy (`f_v = 0`) the ground evaporation is that of `BareGroundEvaporation`; under a dense canopy (`f_v → 1`) it is unchanged.
+- `Δq(T_s)` increases with `T_s`, so the deposition decreases as the skin warms and turns into evaporation above the dew point: the latent heat flux no longer grows without bound on the unstable side.
+- `Δq(T_s)` is already computed in the same function (`Δqs`), so the change is local; it remains differentiable.
+- Blending `Δq` rather than the temperature at which `q_sat` is evaluated keeps the flux linear in the two contributions, as a two-tile split would be, without a second energy balance per cell.
+- A tiled alternative (separate bare and vegetated skin temperatures within the snow-free tile, as for snow) was considered and not proposed for this PR.
+
+`compute_evapotranspiration_fluxes!`, which stores `evaporation_ground` after the solve, calls the same `compute_surface_humidity_fluxes` (`canopy_evapotranspiration.jl:315`), so the stored fluxes follow the change; the expectations of the "Vegetated" testset of "vapor conductances at the solved skin temperature", which use `Δq(T_g)`, change accordingly.
+Whether the vegetated part (`f_v > 0`) can still run away under a sparse canopy with saturated air and calm wind is not known: `rₐ_can` bounds `g_gnd` there, but its size at small LAI was not checked.
+
+Tests to add:
+- The 12 non-converging inputs as a testset with `BulkRichardsonAerodynamics` (`LinearUnstableFunction`, z_ref = 169.13 m and the default 10 m), LAI = 0: converged after the change.
+- The same inputs at LAI 0.1, 0.5, and 2 (sparse to dense canopy), to cover the open question above.
+- At LAI = 0, `evaporation_ground` of `PALADYNCanopyEvapotranspiration` equals that of `BareGroundEvaporation` for the same inputs; at large LAI, it equals the current `Δq(T_g)` form to within `exp(−LAI − SAI)`.
+- The existing "Vegetated" expectations updated to the blended `Δq_g`.
+
+Not part of this proposal: the snow-tile and Float32 convergence misses of finding 3, which are below 0.02 W m⁻²; a tolerance on the energy imbalance in W m⁻² rather than on the temperature residual in K would make the tests reflect that.
+
+#### Reproduction in this worktree
+
+> Read revision 9 and reproduce the failure modes described there.
+
+The configuration above was rebuilt from Terrarium alone (scratch scripts, not committed), at `4f341f55b`, which for these configurations agrees with `895833bcc` because all stability parameters are passed explicitly; z_ref = 169.13 m (rounded).
+- Finding 1: the three roots of the snow-tile residual at the cold-onset median were reproduced (sign changes in (−83.25, −83.0), (−74.75, −74.5), and (−66.5, −66.25) °C, Float32 and Float64).
+  For the polar case (LW↓ 60 W m⁻², air −45 °C, 101.325 kPa) the snow-tile solve does not converge (residual about 16 K) but ends at −61.9 °C (RH 1.0) and −60.8 °C (RH 0.5) instead of −109.2 °C and 0 °C (OnlineDownscaling log `seb_stress_tests.log`, same inputs); at 65 kPa it converges at −86.9 °C.
+  The difference in the end points was not traced (Newton without bracketing is path dependent; the reference height was rounded).
+- Finding 2: f_s = 5 gives no failures in the 540 polar-night cases (Float32, 10 iterations); f_s = 100/169.13 gives 18 (not 27) snow-tile convergence failures at 10, 50, and 100 iterations, with residuals at most 9.3e-4 K against the Float32 tolerance of 3.5e-4 K, and none in Float64 with 100 iterations.
+  These are Float32 resolution misses rather than a failure of the solver, as their Float64 runs (no failures at 10 and 100 iterations) also show.
+- Finding 3: reproduced exactly; 12 of the 288 RH 1.0 configurations of "Snow free, bare saturated soil" do not converge in Float64 with 100 iterations, the same 12 inputs, and the latent heat flux scan at 0.1 m s⁻¹, air 40 °C, ground 37 °C, SW↓ 1000 W m⁻² matches (−0.016, −70.5, and −2736 W m⁻² at −0.05, +0.05, and +2 K), with no root within ±2 K.
+
+#### Implementation
+
+> Apply the suggested fix as part of revision 9. The revision is approved.
+
+- `compute_surface_humidity_fluxes` for `PALADYNCanopyEvapotranspiration` uses `Δq_g = f_v Δq(T_g) + (1 − f_v) Δq(Tₛ)` for the ground evaporation; its docstring states the blending and that it departs from PALADYN.
+- New kernel function `canopy_cover_fraction(i, j, grid, fields, ::PALADYNCanopyEvapotranspiration)` (`f_v = 1 − exp(−LAI − SAI)`, not exported), also used by `aerodynamic_resistance(..., ::PALADYNCanopyEvapotranspiration)` for `rₐ_can`.
+- Docs: the "Ground evaporation" section of `docs/src/processes/surface_hydrology/evapotranspiration.md` gives the blended form, and `canopy_cover_fraction` is listed with the conductance functions.
+- Tests (`test/surface/skin_temperature.jl`):
+  - "Vegetated" of "vapor conductances at the solved skin temperature": expectation updated to the blended `Δq_g`.
+  - New "PALADYNCanopyEvapotranspiration: ground humidity difference blended with the canopy cover": at LAI = 0 the ground humidity flux equals that of `BareGroundEvaporation` at the same skin temperature; for LAI 0, 0.1, 0.5, 2, and 10 its difference from the `Δq(T_g)` form is bounded by `exp(−LAI) |Δq(Tₛ) − Δq(T_g)| g_gnd`.
+  - New "Implicit skin temperature: PALADYN ground evaporation in calm saturated air": the four input combinations of the 12 non-converging cases at the three pressures, with `LinearUnstableFunction(200/z_ref)` and `InverseLinearStableFunction(f_s = 5)`, z_ref = 10 and 169.13 m, and LAI 0, 0.1, 0.5, and 2, on the grid of the stress test with the default solver (Float64, 10 iterations).
+- Verification:
+  - Both new testsets pass (48 and 576 tests); against the source before the change, the calm testset fails 6 tests, all at LAI = 0 (3 per reference height), and passes for LAI ≥ 0.1.
+  - In the reproduction of finding 3 (OnlineDownscaling configuration, Float64, 100 iterations), all 288 configurations converge; the scanned case has a root at 0.70 K above the air temperature.
+  - The other testsets of `test/surface/skin_temperature.jl` pass except the known quadratic-cutoff failures of Revision 8 (29); `test/surface/hydrology/` (210 tests) and the land model, albedo, surface tile, and prescribed vegetation tests (518 tests) pass.
+  - Not run: the full suite, the Enzyme tests (`test/differentiability/vegetation_model_diff.jl` uses this scheme but was not changed), the Reactant tests, the docs build, and the OnlineDownscaling configuration with the default 10 iterations or in Float32.
+- The open question of the proposal (run-away under a sparse canopy) is covered for LAI 0.1, 0.5, and 2 at these inputs, which converge before and after the change.
+
