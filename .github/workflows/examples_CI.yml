@@ -34,15 +34,30 @@ jobs:
       - uses: julia-actions/cache@v2
       - name: Install dependencies (scripts)
         run: julia --project=examples/ -e 'using Pkg; Pkg.develop(PackageSpec(path=pwd())); Pkg.instantiate()'
+      - name: Install dependencies (autodiff scripts)
+        run: julia --project=examples/autodiff/ -e 'using Pkg; Pkg.develop(PackageSpec(path=pwd())); Pkg.instantiate()'
+      # Examples whose local run time is below 5 minutes; global examples run at a reduced resolution
+      - name: Run Linear Heat Conduction
+        run: julia --project=examples/ examples/extending/linear_heat_conduction.jl
+      - name: Run Linear ODE Exponential Growth
+        run: julia --project=examples/ examples/extending/linear_ode_exp_growth.jl
+      - name: Run Simple Snow DDM
+        run: julia --project=examples/ examples/extending/simple_snow_ddm.jl
       - name: Run Soil Heat Column
         run: julia --project=examples/ examples/simulations/soil_heat_column.jl
+      - name: Run Soil Timestepping
+        run: julia --project=examples/ examples/simulations/soil_timestepping.jl
+      - name: Run Soil Carbon One Pool
+        run: julia --project=examples/ examples/simulations/soil_carbon_one_pool.jl
       - name: Run Land Column
         run: julia --project=examples/ examples/simulations/land_column.jl
+      - name: Run Soil Global
+        run: julia --project=examples/ examples/simulations/soil_global.jl --nlat-half=24
       - name: Run Snow Global
-        run: julia --project=examples/ examples/simulations/snow_global.jl
+        run: julia --project=examples/ examples/simulations/snow_global.jl --nlat-half=24
       - name: Run Vegetation Global
-        run: julia --project=examples/ examples/simulations/vegetation_global.jl
+        run: julia --project=examples/ examples/simulations/vegetation_global.jl --nlat-half=24
+      - name: Run Reactant differentiation
+        run: julia --project=examples/autodiff/ examples/autodiff/differentiating_terrarium_reactant.jl
       # - name: Run SpeedyWeather Wet coupling
       #   run: julia --project=examples/ examples/simulations/speedy_wet_land.jl
-      
-        

@@ -61,7 +61,7 @@ where $\rho_a$ (kg/m³) is air density and $\rho_w$ (kg/m³) is liquid water den
 
 The ratio $\rho_a / \rho_w \approx 1.2 / 1000 \approx 1.2 \times 10^{-3}$ means that a kinematic humidity flux of $Q_h = 10^{-5}$ m/s corresponds to a liquid water flux of only $E \approx 1.2 \times 10^{-8}$ m/s. This scaling is critical for:
 
-1. **Energy balance consistency**: The SEB uses $Q_h$ to compute latent heat ($H_l = \rho_a L Q_h$)
+1. **Energy balance consistency**: The SEB uses $Q_h$ to compute latent heat ($LE = \rho_a L Q_h$)
 2. **Hydrology consistency**: Soil moisture budgets use $E$ as a water loss term
 3. **Mass conservation**: The same physical process must remove the same mass from both atmosphere and soil
 
@@ -71,7 +71,7 @@ The ratio $\rho_a / \rho_w \approx 1.2 / 1000 \approx 1.2 \times 10^{-3}$ means 
 |-----------|--------|-------|---------|-------------|
 | Kinematic humidity | $Q_h$ | m/s | Surface energy balance | `humidity_flux`, `compute_surface_humidity_flux` |
 | Liquid water mass | $E$ | m/s | Soil hydrology | `compute_evapotranspiration_fluxes!` (rescales $Q_h$) |
-| Latent heat | $H_l$ | W/m² | Surface energy balance | `compute_latent_heat_flux` (uses $Q_h$) |
+| Latent heat | $LE$ | W/m² | Surface energy balance | `compute_latent_heat_flux` (uses $Q_h$) |
 
 ---
 
@@ -195,7 +195,7 @@ Q_{h,\text{total}} = Q_{h,\text{can}} + Q_{h,\text{ground}} + Q_{h,\text{trp}} \
 which is converted to **latent heat flux** for the surface energy balance:
 ```math
 \begin{equation}
-H_l = \rho_a \, L_v \, Q_{h,\text{total}} \quad \text{[W/m²]},
+LE = \rho_a \, L_v \, Q_{h,\text{total}} \quad \text{[W/m²]},
 \end{equation}
 ```
 
@@ -274,6 +274,43 @@ compute_auxiliary!(state, grid, ::BareGroundEvaporation, ::NoCanopyInterception,
 compute_auxiliary!(state, grid, ::PALADYNCanopyEvapotranspiration, ::AbstractCanopyInterception, ::PhysicalConstants, ::AbstractAtmosphere, ::AbstractSoil, ::AbstractVegetation, args...)
 ```
 
+## Snow-covered and snow-free surface tiles
+
+With a snow component, each grid cell is split into a snow-free and a snow-covered surface tile (see [Surface energy balance](@ref surface_energy_balance_docs)).
+Evapotranspiration belongs to the snow-free tile: its fluxes are computed in the `snow_free` namespace, per unit snow-free area and at the snow-free skin temperature $T_s^{sf}$, without any snow-cover scaling, while its conductances, which depend on neither the snow cover nor the skin temperature, stay at the root.
+The snow-covered tile sublimates instead, as a saturated surface at the snow-covered skin temperature $T_s^{sn}$,
+
+```math
+E_{\text{subl}} = \frac{\rho_a}{\rho_w} \frac{\Delta q(T_s^{sn})}{r_a},
+```
+
+at the rate $E_{\text{subl}}$ per unit snow-covered area stored in `snow => sublimation`, where $\Delta q$ is taken over ice for a sub-freezing surface and the vapor conductance $1 / r_a$ is stored in `snow => sublimation_conductance`, held fixed during the skin temperature solve like the conductances of the snow-free tile.
+Each evapotranspiration scheme computes the sublimation of the snow-covered tile with its own method, but since the snow surface is saturated and buries the vegetation, the rate is currently the same for both schemes; the tiled surface energy balance recomputes it at the solved skin temperature of the snow-covered tile.
+The root flux fields keep their names and hold the grid-cell means read by the soil, canopy, and snow processes, formed by the surface tile aggregation: the evapotranspiration fluxes as $(1 - f_{\text{snow}})\, E^{sf}$ and the root `sublimation` as $f_{\text{snow}}\, E_{\text{subl}}$.
+The latent heat flux of each tile is that of its own water flux, $LE^{sf} = \rho_w L_{lv} E^{sf}$ and $LE^{sn} = \rho_w L_{sg} E_{\text{subl}}$, and the grid-cell latent heat flux is their area-weighted mean,
+```math
+LE = \rho_w \left[(1 - f_{\text{snow}})\, L_{lv}\, E^{sf} + f_{\text{snow}}\, L_{sg}\, E_{\text{subl}}\right].
+```
+The evapotranspiration of each tile per unit tile area can be diagnosed with `diagnose_evaporation_flux(state, model, tile)` for the [`SnowFree`](@ref) and [`SnowCovered`](@ref) markers, while `diagnose_evaporation_flux(state, model)` without a marker returns the grid-cell mean, with or without snow.
+
+```@docs; canonical = false
+variables(evtr::AbstractEvapotranspiration, ::AbstractSnow)
+conductance_variables
+flux_variables
+auxiliary_fields(state, tile::SnowFree, evtr::AbstractEvapotranspiration)
+auxiliary_fields(state, tile::SnowCovered, ::AbstractEvapotranspiration)
+variables(hydrology::SurfaceHydrology, snow::Optional{AbstractSnow})
+compute_auxiliary!(state, grid, hydrology::SurfaceHydrology, constants::PhysicalConstants, atmos::AbstractAtmosphere, soil::Optional{AbstractSoil}, vegetation::Optional{AbstractVegetation}, snow::Optional{AbstractSnow}, args...)
+compute_evapotranspiration!
+compute_auxiliary!(state, grid, tile::SnowFree, evaporation::BareGroundEvaporation, ::NoCanopyInterception, constants::PhysicalConstants, atmos::AbstractAtmosphere, soil::Optional{AbstractSoil})
+compute_auxiliary!(state, grid, tile::SnowFree, evapotranspiration::PALADYNCanopyEvapotranspiration, interception::AbstractCanopyInterception, constants::PhysicalConstants, atmos::AbstractAtmosphere, soil::AbstractSoil, vegetation::AbstractVegetation)
+compute_auxiliary!(state, grid, tile::SnowCovered, evaporation::BareGroundEvaporation, ::NoCanopyInterception, constants::PhysicalConstants, atmos::AbstractAtmosphere, soil::Optional{AbstractSoil})
+compute_auxiliary!(state, grid, tile::SnowCovered, evapotranspiration::PALADYNCanopyEvapotranspiration, interception::AbstractCanopyInterception, constants::PhysicalConstants, atmos::AbstractAtmosphere, soil::AbstractSoil, vegetation::AbstractVegetation)
+compute_grid_evapotranspiration!
+compute_grid_sublimation!
+total_evapotranspiration_flux
+```
+
 ## Coupling to soil hydrology
 
 Subtypes of `AbstractEvapotranpsiration` automatically inherit a default implementation of the [`forcing`](@ref) interface for [`SoilHydrology`](@ref), which computes the contribution of ET to the soil moisture tendency of the uppermost soil layer using [`ground_evapotranspiration_flux`](@ref).
@@ -302,4 +339,12 @@ compute_evapotranspiration_conductances!
 
 ```@docs; canonical = false
 compute_evapotranspiration_fluxes!
+```
+
+```@docs; canonical = false
+compute_sublimation_conductance
+compute_sublimation_conductance!
+sublimation_conductance
+compute_sublimation_flux
+compute_sublimation!
 ```

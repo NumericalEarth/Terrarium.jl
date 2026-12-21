@@ -1,6 +1,6 @@
 name = "Terrarium"
 uuid = "80418d68-07fa-499d-ae2b-c12e531f5cd8"
-version = "0.2.0+DEV"
+version = "0.2.1+DEV"
 authors = ["Brian Groenke <brian.groenke@pik-potsdam.de>", "Maximillian Gelbrecht <gelbrecht@pik-potsdam.de>", "Maha Badri <maha.badri@pik-potsdam.de>", "Terrarium Contributors"]
 
 [deps]
@@ -54,9 +54,10 @@ Interpolations = "0.16"
 IntervalSets = "0.7"
 KernelAbstractions = "0.9, 0.10"
 ModelParameters = "0.4"
-Oceananigans = "0.118"
+Oceananigans = "0.118, 0.119, 0.120"
 Pkg = "1"
 ProgressMeter = "1.11"
+Rasters = "0.15"
 Reactant = "0.2"
 RingGrids = "1.0.2"
 RootSolvers = "1"

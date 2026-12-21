@@ -88,12 +88,34 @@ function StateVariables(
     # field namespace `porosity_top` needs) does not exist yet at this point in construction.
     infiltration_bc = InfiltrationFlux(get_stratigraphy(model.soil), get_biogeochemistry(model.soil))
     bcs = merge_boundary_conditions(boundary_conditions, soil_heat_flux_bc, infiltration_bc)
-    # With snow, the snowpack's boundary fluxes `snow_surface_heat_flux` (f·S) and `snow_basal_heat_flux`
-    # (f·Q_base) are grid-cell means distinct from both `ground_heat_flux` and the blended `soil_heat_flux`
-    # (see `compute_snow_interface_fluxes!`); they are snow inputs, allocated automatically.
+    # With snow, the snowpack's boundary fluxes `snow_surface_heat_flux` (f·Q_top, from the snow-covered surface
+    # tile) and `snow_basal_heat_flux` (f·Q_base) are grid-cell means distinct from both `ground_heat_flux` and the
+    # blended `soil_heat_flux` (see `solve_surface_energy_balance!` and `compute_snow_interface_fluxes!`); they are
+    # snow inputs, allocated automatically.
     # Merge user-defined fields with BC fields
     fields = merge((; ground_heat_flux, infiltration, soil_heat_flux), fields)
     return StateVariables(vars, grid; clock, timestepper = get_timestepper(model), model, boundary_conditions = bcs, fields)
+end
+
+"""
+    $TYPEDSIGNATURES
+
+Collect the variables of all processes of the [`LandModel`](@ref), followed by those of its initializer.
+Unlike the default for `AbstractModel`s, the surface energy balance declares its variables together with
+the snow component (see the two-argument [`variables`](@ref) of the [`SurfaceEnergyBalance`](@ref)), which
+splits the surface into snow-free and snow-covered tiles when snow is present.
+"""
+function variables(model::LandModel)
+    # Same components and order as `processes(model)`; `variables(nothing)` is empty for absent components
+    return tuplejoin(
+        variables(model.vegetation),
+        variables(model.soil),
+        variables(model.snow),
+        variables(model.surface_energy_balance, model.snow),
+        variables(model.surface_hydrology, model.snow),
+        variables(model.atmosphere),
+        variables(get_initializer(model)),
+    )
 end
 
 interface_variables(::LandModel) = (
@@ -109,8 +131,9 @@ function initialize!(state, model::LandModel)
     initialize!(state, grid, model.soil, model.constants)
     # Initialize the snow (invclosure: T, W -> E) after the soil; no-op without snow (`nothing`)
     initialize!(state, grid, model.snow, model.constants)
-    # Initialize the SEB after the soil so that ground_temperature is available
-    initialize!(state, grid, model.surface_energy_balance)
+    # Initialize the SEB after the soil so that ground_temperature is available; with snow, this also
+    # seeds the skin temperatures of the surface tiles
+    initialize!(state, grid, model.surface_energy_balance, model.snow)
     return nothing
 end
 
@@ -121,7 +144,7 @@ function compute_auxiliary!(state, model::LandModel)
     compute_auxiliary!(state, grid, model.snow, model.constants, model.timestepper)
     compute_auxiliary!(state, grid, model.vegetation, model.constants, model.atmosphere, model.soil)
     compute_auxiliary!(state, grid, model.surface_hydrology, model.constants, model.atmosphere, model.soil, model.vegetation, model.snow)
-    compute_auxiliary!(state, grid, model.surface_energy_balance, model.vegetation, model.snow, model.soil)
+    compute_auxiliary!(state, grid, model.surface_energy_balance, model.soil, model.vegetation, model.snow)
     return nothing
 end
 
@@ -129,8 +152,9 @@ function compute_boundary_conditions!(state, model::LandModel)
     grid = get_grid(model)
     # Compute surface energy fluxes by solving the SEB
     solve_surface_energy_balance!(state, grid, model.surface_energy_balance, model.constants, model.atmosphere, model.surface_hydrology, model.snow)
-    # Diagnose the snow↔soil coupling fluxes (soil-top heat blend + sublimation) after the SEB; no-op without snow
-    compute_snow_interface_fluxes!(state, grid, model.snow, model.surface_energy_balance, model.soil, model.constants, model.atmosphere)
+    # Diagnose the snow↔soil coupling fluxes (soil-top heat blend and snow-base flux) after the SEB, which stores
+    # the snow-top flux and the sublimation; no-op without snow
+    compute_snow_interface_fluxes!(state, grid, model.snow, model.surface_energy_balance, model.soil, model.constants)
     # Now that the soil/snow atmosphere and snow-ground fluxes are updated, we can compute the soil BCs
     compute_boundary_conditions!(state, grid, model.soil)
     return nothing

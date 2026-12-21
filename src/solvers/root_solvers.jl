@@ -39,14 +39,17 @@ end
     # Build the residual function, with derivatives if necessary
     residual! = build_residual(out, indices, grid, fields, step_func!, target_field, solver, func_args...; func_kwargs...)
 
-    # Solve for the root using RootSolvers.jl
-    x₀ = target_field[field_indices(indices)...]
+    # Solve for the root using RootSolvers.jl, iterating in the offset variable x = target + offset
+    # (the Newton steps of RootSolvers.jl are bounded by 20·(|x| + √eps), so an iterate at zero cannot move)
+    offset = step_func!.offset
+    x_target = target_field[field_indices(indices)...]
+    x₀ = x_target + offset
     method = M(x₀)
     tolerance = solver.tolerance
     result = RootSolvers.find_zero(residual!, method, solver.solution_type, tolerance, solver.max_iterations)
 
-    # Extract the root and number of iterations from the result
-    x_root = result.root
+    # Extract the root (in the units of the target field) and number of iterations from the result
+    x_root = result.root - offset
 
     # Ensure the target field holds the final estimate
     target_field[field_indices(indices)...] = x_root
@@ -80,13 +83,16 @@ build_residual(
 
     # RootSolvers.jl calls these closures, so the caller's `@inbounds` cannot propagate into them;
     # `indices` must be valid for `target_field`, as they are when `solve!` is called from a kernel
+    offset = step_func!.offset
     function residual!(x)
-        @inbounds target_field[field_indices(indices)...] = x
+        x_target = x - offset
+        @inbounds target_field[field_indices(indices)...] = x_target
         return @inbounds step_func!(out, indices..., grid, fields, func_args...; func_kwargs...)
     end
 
     function dresidual!(x)
-        @inbounds target_field[field_indices(indices)...] = x
+        x_target = x - offset
+        @inbounds target_field[field_indices(indices)...] = x_target
         return @inbounds dstep_func!(out, indices..., grid, fields, func_args...; func_kwargs...)
     end
 
@@ -104,8 +110,10 @@ end
 
     # RootSolvers.jl calls these closures, so the caller's `@inbounds` cannot propagate into them;
     # `indices` must be valid for `target_field`, as they are when `solve!` is called from a kernel
+    offset = step_func!.offset
     function residual!(x)
-        @inbounds target_field[field_indices(indices)...] = x
+        x_target = x - offset
+        @inbounds target_field[field_indices(indices)...] = x_target
         return @inbounds step_func!(out, indices..., grid, fields, func_args...; func_kwargs...)
     end
 

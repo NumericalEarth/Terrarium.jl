@@ -14,6 +14,7 @@ if FLAG_ENZYME_TESTS
         include("differentiability/vegetation_model_diff.jl")
         include("differentiability/snow_model_diff.jl")
         include("differentiability/prescribed_seb_diff.jl")
+        include("differentiability/model_integrator_diff.jl")
         include("checkpointing/autodiff.jl")
     end
 end
@@ -71,6 +72,7 @@ if MAIN_TESTS
         include("snow/snow_properties_tests.jl")
         include("snow/snow_energy_tests.jl")
         include("snow/snow_model_tests.jl")
+        include("snow/snow_melt_tests.jl")
     end
 
     @testset "Vegetation model and processes" begin

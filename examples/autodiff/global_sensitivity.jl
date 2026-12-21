@@ -11,7 +11,7 @@
 # [Reactant differentiation example](@ref): the model is built on `ReactantState()`, the stepping
 # loop [`run_timesteps!`](@ref) is traced with a checkpointing scheme, and `Enzyme.autodiff`
 # differentiates through the whole compiled rollout. The physical setup mirrors the ERA5-forced
-# global soil heat example (`examples/simulations/soil_heat_global_era5.jl`).
+# global soil example (`examples/simulations/soil_global_era5.jl`).
 
 using Terrarium
 using Reactant, CUDA   # CUDA is required by Reactant's kernel integration, even on CPU
@@ -28,7 +28,8 @@ import RingGrids
 # We build the same ~1° global land grid as the ERA5 example: all grid points with more than 50%
 # land become independent soil columns on an exponentially stretched vertical grid.
 
-## Load land-sea mask at ~1° resolution
+## Load land-sea mask and interpolate it to ~1° resolution (72 Gaussian rings)
+ring_grid = RingGrids.FullGaussianGrid(72)
 land_sea_frac_10km = RingGrids.Field(ERA5LandInvariants(), "lsm")
 land_sea_frac_N72 = RingGrids.interpolate(ring_grid, land_sea_frac_10km)
 land_mask = land_sea_frac_N72 .> 0.5 # select only grid points with > 50% land
@@ -69,7 +70,7 @@ model = SoilModel(
 boundary_conditions = PrescribedSurfaceTemperature(:Tair)
 initializers = (
     ## steady-ish state initial condition for temperature
-    temperature = (x, z) -> Tsurf_0[Int(round(x)) + 1] - 0.02f0 * z,
+    temperature = (x, z) -> Tsurf_0[round(Int, x)] - 0.02f0 * z,
     saturation_water_ice = 1.0f0,
 )
 inputs = InputSources(Tair_forcing)
@@ -155,7 +156,7 @@ fig
 # sensitivity falls off by many orders of magnitude within the first metre — a single day of
 # surface forcing barely perturbs the deep soil — so we plot the magnitude on a log axis.
 
-zs = znodes(integrator.state.temperature)
+zs = on_architecture(CPU(), znodes(integrator.state.temperature))
 dU_depth = vec(sum(abs, dU[:, 1, :], dims = 1)) ./ size(dU, 1)
 ## floor at a tiny fraction of the maximum so the log axis is well-defined without flattening the
 ## many-orders-of-magnitude decay with depth (values span ~1e-12 at the surface to ~1e-26 deep).
@@ -327,7 +328,7 @@ println("mean(∂T/∂κ_mineral map) = $(mean(dTdκ))   (reverse-mode scalar: $
 # signed — raising ``\kappa_\text{mineral}`` warms some columns and cools others depending on the local
 # thermal gradient and how close the soil sits to the freezing point — so we use a diverging colormap
 # centered at zero.
-zs = znodes(fwd_integrator.state.temperature)
+zs = on_architecture(CPU(), znodes(fwd_integrator.state.temperature))
 k_plot = argmin(abs.(zs .+ 0.5f0))                          # layer nearest 0.5 m depth
 cpu_grid = on_architecture(CPU(), grid)
 dTdκ_ring = RingGrids.Field(dTdκ[:, 1, :], cpu_grid)

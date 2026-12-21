@@ -5,7 +5,7 @@
 
 Ground heat flux `G` diagnosed from the rest of the surface energy balance. With all fluxes positive
 upward (aligned with `+z`), the energy arriving at the skin from below must balance the radiative and
-turbulent losses above, so the atmosphere-side *demand* is the residual `G = R_net + H_s + H_l`.
+turbulent losses above, so the atmosphere-side *demand* is the residual `G = R_net + H + LE`.
 
 How that demand is realized depends on the skin temperature scheme: [`PrescribedSkinTemperature`](@ref)
 does not calculate `G` as a conductive flux and stores the demand, whereas
@@ -30,7 +30,7 @@ the atmosphere-side surface energy budget. Nothing is computed: `compute_ground_
 so whatever was written into the `ground_heat_flux` is passed on directly the ground (soil) top boundary
 condition. The same positive-upward convention applies as for [`DiagnosedGroundHeatFlux`](@ref).
 
-Note that with all four surface fluxes prescribed, the residual identity `G = R_net + H_s + H_l` is
+Note that with all four surface fluxes prescribed, the residual identity `G = R_net + H + LE` is
 *not* enforced by construction; it is the caller's responsibility to supply a consistent set.
 """
 struct PrescribedGroundHeatFlux{NF} <: AbstractGroundHeatFlux{NF} end
@@ -85,7 +85,7 @@ The ground heat flux is a prescribed input variable, so there is nothing to diag
     $TYPEDSIGNATURES
 
 Compute the ground heat flux *demand* at grid cell `i, j`: the flux implied by the radiative budget and
-the turbulent fluxes, `G = R_net + H_s + H_l`. This is the quantity the implicit skin temperature solve
+the turbulent fluxes, `G = R_net + H + LE`. This is the quantity the implicit skin temperature solve
 inverts its conduction relation against. The radiative and turbulent flux terms are read through the
 accessors of the `seb` sub-processes that own them.
 """
@@ -98,10 +98,10 @@ accessors of the `seb` sub-processes that own them.
     rad = get_radiative_fluxes(seb)
     turb = get_turbulent_fluxes(seb)
     R_net = surface_net_radiation(i, j, grid, fields, rad)
-    H_s = sensible_heat_flux(i, j, grid, fields, turb)
-    H_l = latent_heat_flux(i, j, grid, fields, turb)
+    H = sensible_heat_flux(i, j, grid, fields, turb)
+    LE = latent_heat_flux(i, j, grid, fields, turb)
     # Compute ground heat flux
-    G₀ = compute_ground_heat_flux_demand(ghf, R_net, H_s, H_l)
+    G₀ = compute_ground_heat_flux_demand(ghf, R_net, H, LE)
     return G₀
 end
 
@@ -119,17 +119,17 @@ is not re-closed from the radiative and turbulent terms.
 
 Compute the residual ground heat flux that would close the surface energy balance. With all fluxes
 positive upward (aligned with `+z`), the energy arriving at the skin from below must balance
-the radiative and turbulent losses above, so `G = R_net + H_s + H_l`.
+the radiative and turbulent losses above, so `G = R_net + H + LE`.
 """
-@inline function compute_ground_heat_flux_demand(::DiagnosedGroundHeatFlux, R_net, H_s, H_l)
-    G₀ = R_net + H_s + H_l
+@inline function compute_ground_heat_flux_demand(::DiagnosedGroundHeatFlux, R_net, H, LE)
+    G₀ = R_net + H + LE
     return G₀
 end
 
 """
     $TYPEDSIGNATURES
 
-For `PrescribedSkinTemperature`, set the ground heat flux directly to the demand, i.e. `G₀ = R_net + H_s + H_l`.
+For `PrescribedSkinTemperature`, set the ground heat flux directly to the demand, i.e. `G₀ = R_net + H + LE`.
 """
 @propagate_inbounds function compute_ground_heat_flux(
         i, j, grid, fields,
@@ -143,18 +143,86 @@ end
 """
     $TYPEDSIGNATURES
 
-Compute the conductive ground heat flux from the current `skin_temperature` and `ground_temperature`.
+Compute the conductive ground heat flux of the grid cell without snow from the current `skin_temperature` and
+`ground_temperature`, i.e. that of the snow-free tile (see the method for an [`AbstractSnowTile`](@ref)).
+"""
+@propagate_inbounds compute_ground_heat_flux(
+    i, j, grid, fields,
+    ghf::DiagnosedGroundHeatFlux,
+    skinT::ImplicitSkinTemperature,
+    seb::AbstractSurfaceEnergyBalance
+) = compute_ground_heat_flux(i, j, grid, fields, SnowFree(), ghf, skinT, seb)
+
+"""
+    $TYPEDSIGNATURES
+
+Conductive heat flux below the skin of the surface `tile` (positive upward),
+
+    G = 2κ·(T − Tₛ)/d
+
+evaluated at the current `skin_temperature` `Tₛ` of the tile, where `T`, `κ`, and `d` are the conduction
+target of the tile (see [`thermal_interface`](@ref)). On the snow-free tile ([`SnowFree`](@ref)), this is the
+ground heat flux `Gˢᶠ` into the uppermost ground layer, also that of the grid cell without snow. On the
+snow-covered tile ([`SnowCovered`](@ref)), it is the snow-top conductive flux `Gˢⁿ` from the snowpack into the
+skin per unit snow-covered area, which requires `constants` and the snow component in `args`. The flux is
+stored in the `ground_heat_flux` of the tile.
 """
 @propagate_inbounds function compute_ground_heat_flux(
         i, j, grid, fields,
+        tile::AbstractSnowTile,
         ::DiagnosedGroundHeatFlux,
         skinT::ImplicitSkinTemperature,
-        ::AbstractSurfaceEnergyBalance
+        ::AbstractSurfaceEnergyBalance,
+        args...
     )
-    Tg, κg, Δzg = ground_thermal_interface(i, j, grid, fields, skinT)
-    Ts = fields.skin_temperature[i, j, end]
-    return 2 * κg * (Tg - Ts) / Δzg
+    T, κ, d = thermal_interface(i, j, grid, fields, tile, skinT, args...)
+    Tₛ = fields.skin_temperature[i, j, end]
+    G = 2 * κ * (T - Tₛ) / d
+    return G
 end
+
+"""
+    $TYPEDSIGNATURES
+
+For `PrescribedSkinTemperature`, the heat flux below the skin of either surface `tile` is the demand of the
+tile, `G₀ = R_net + H + LE`, as for the grid cell without snow.
+"""
+@propagate_inbounds compute_ground_heat_flux(
+    i, j, grid, fields,
+    ::AbstractSnowTile,
+    ghf::DiagnosedGroundHeatFlux,
+    skinT::PrescribedSkinTemperature,
+    seb::AbstractSurfaceEnergyBalance,
+    args...
+) = compute_ground_heat_flux(i, j, grid, fields, ghf, skinT, seb)
+
+"""
+    $TYPEDSIGNATURES
+
+Per-cell mutating variant for the surface `tile`: store the conductive heat flux below the skin of the tile
+(see the methods of [`compute_ground_heat_flux`](@ref) for [`SnowFree`](@ref) and [`SnowCovered`](@ref)) into
+the auxiliary output field `out` of the tile.
+"""
+@propagate_inbounds function compute_ground_heat_flux!(
+        out, i, j, grid, fields,
+        tile::AbstractSnowTile,
+        ghf::DiagnosedGroundHeatFlux,
+        skinT::AbstractSkinTemperature,
+        seb::AbstractSurfaceEnergyBalance,
+        constants::PhysicalConstants,
+        snow::Optional{AbstractSnow}
+    )
+    out.ground_heat_flux[i, j, end] = compute_ground_heat_flux(i, j, grid, fields, tile, ghf, skinT, seb, constants, snow)
+    return nothing
+end
+
+"""
+    $TYPEDSIGNATURES
+
+The prescribed ground heat flux is an input field shared by both surface tiles, so the tile kernels leave
+it untouched.
+"""
+@propagate_inbounds compute_ground_heat_flux!(out, i, j, grid, fields, ::AbstractSnowTile, ::PrescribedGroundHeatFlux, args...) = nothing
 
 """
     $TYPEDSIGNATURES
