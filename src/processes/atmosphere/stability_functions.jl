@@ -22,8 +22,8 @@ F_u = 1 + b \\sqrt{-C_{hn} Ri}
 ```
 
 for the bulk Richardson number `Ri < 0` and the neutral exchange coefficient `Cₕₙ`. This is Eq. (28) of
-PALADYN ([willeitPALADYNV10Comprehensive2016](@cite)), which the paper attributes to BATS
-([dickinsonBiosphereatmosphereTransferScheme1986](@cite)).
+PALADYN ([willeitPALADYNV10Comprehensive2016](@cite)), which can be traced to the BATS technical documentation
+Eq. 33a ([dickinsonBiosphereatmosphereTransferScheme1986](@cite)).
 
 `Ri` is proportional to the reference height of the atmosphere (see [`compute_bulk_richardson_number`](@ref)),
 the height of the forcing. The default `b = 24.5` is the value of Eq. (28) as published; it is an empirical
