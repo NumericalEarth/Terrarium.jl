@@ -29,8 +29,9 @@ using Terrarium: Δzᵃᵃᶜ, get_hydrology, get_stratigraphy, get_biogeochemis
 # roles of the phases exchanged since CryoGrid's benchmark thaws a frozen column. As there, the front is required to
 # lie within 1 cm of the analytical one. Unlike CryoGrid's benchmark (a step to a prescribed surface temperature at
 # t = 0, over five years with daily steps), the column starts from the Neumann profile at t₀ under the Neumann surface
-# flux, since value conditions on `temperature` are not supported under implicit time stepping and the explicit
-# reference must remain affordable; over the nine days of this benchmark, daily steps are too coarse.
+# flux, so that the explicit reference remains affordable; over the nine days of this benchmark, daily steps are too
+# coarse. The Dirichlet variant applies the step in the surface temperature to the thawed column at t = 0, as in
+# CryoGrid's benchmark, with a value condition on `temperature`.
 
 module StefanProblemTestUtils
 
@@ -88,10 +89,13 @@ module StefanProblemTestUtils
 
     # Freeze a column of `N` cells of thickness `Δz` from the Neumann profile with the front at `X₀` until the front of
     # the Neumann solution reaches `X₁`, with `timestepper` and the time step `Δt` (rounded to divide the duration;
-    # `nothing` for half the explicit diffusive limit of the heat conduction). Returns the numerical front depth, i.e.
-    # the frozen thickness ∑ (1 - F) Δz, the temperature profile, and the Neumann front and profile.
+    # `nothing` for half the explicit diffusive limit of the heat conduction). With `dirichlet = true`, the column
+    # instead starts thawed at `Tᵢ` at t = 0 under the surface temperature `Tₛ` (a value condition on `temperature`).
+    # Returns the numerical front depth, i.e. the frozen thickness ∑ (1 - F) Δz, the temperature profile, and the
+    # Neumann front and profile.
     function freeze_column(
-            timestepper, Δt; saturation, saturated_conductivity, Tₛ = -5.0, Tᵢ = 2.0, X₀ = 0.1, X₁ = 0.5, N = 200, Δz = 0.02
+            timestepper, Δt; saturation, saturated_conductivity, Tₛ = -5.0, Tᵢ = 2.0, X₀ = 0.1, X₁ = 0.5, N = 200, Δz = 0.02,
+            dirichlet = false
         )
         NF = Float64
         grid = ColumnGrid(CPU(), NF, UniformSpacing(; Δz, N))
@@ -103,15 +107,16 @@ module StefanProblemTestUtils
         L = constants.material.density_water * constants.thermodynamics.latent_heat_fusion * POROSITY * saturation
         λ = neumann_λ(; κₛ = frozen.κ, κₗ = thawed.κ, Cₛ = frozen.C, Cₗ = thawed.C, L, Tₛ, Tᵢ)
         αₛ, αₗ = frozen.κ / frozen.C, thawed.κ / thawed.C
-        t₀ = (X₀ / (2λ))^2 / αₛ
+        t₀ = dirichlet ? 0.0 : (X₀ / (2λ))^2 / αₛ
         t₁ = (X₁ / (2λ))^2 / αₛ
         # heat flux (W/m², positive upward) of the Neumann solution through the surface at the model time t
         flux_amplitude = frozen.κ * (-Tₛ) / (erf(λ) * sqrt(π * αₛ))
         surface_heat_flux(x, t) = flux_amplitude / sqrt(t + t₀)
-        initial_temperature(x, z) = neumann_temperature(-z, t₀; λ, αₛ, αₗ, Tₛ, Tᵢ)
+        initial_temperature(x, z) = dirichlet ? Tᵢ : neumann_temperature(-z, t₀; λ, αₛ, αₗ, Tₛ, Tᵢ)
+        boundary_conditions = dirichlet ? PrescribedSurfaceTemperature(:T_s, Tₛ) : SoilHeatFlux(surface_heat_flux)
         model = SoilModel(grid; soil, timestepper)
         integrator = initialize(
-            model; boundary_conditions = SoilHeatFlux(surface_heat_flux), initializers = (temperature = initial_temperature, saturation_water_ice = saturation)
+            model; boundary_conditions, initializers = (temperature = initial_temperature, saturation_water_ice = saturation)
         )
         duration = t₁ - t₀
         if isnothing(Δt)
@@ -126,7 +131,7 @@ module StefanProblemTestUtils
         T = copy(interior(integrator.state.temperature)[1, 1, :])
         z = collect(znodes(ground_domain(grid), Center()))
         T_neumann = [neumann_temperature(-zₖ, t₁; λ, αₛ, αₗ, Tₛ, Tᵢ) for zₖ in z]
-        return (; X, T, X_neumann = 2λ * sqrt(αₛ * t₁), T_neumann, λ, Δt = duration / nsteps, ΔT = Tᵢ - Tₛ)
+        return (; X, T, X_neumann = 2λ * sqrt(αₛ * t₁), T_neumann, z, λ, Δt = duration / nsteps, ΔT = Tᵢ - Tₛ)
     end
 
 end
@@ -151,6 +156,25 @@ using .StefanProblemTestUtils: freeze_column
         # the front of IMEX lies within half a cell of the error of the explicit reference, and within 1 cm of
         # the Neumann front, the tolerance of CryoGrid's benchmark
         @test front_error < reference_error + Δz / 2
+        @test front_error < 0.01
+        @test profile_error < 0.04 * result.ΔT
+    end
+end
+
+@testset "Stefan problem: saturated column with a prescribed surface temperature (Dirichlet variant)" begin
+    NF = Float64
+    Δz = 0.02
+    kwargs = (saturation = 1.0, saturated_conductivity = 1.0e-5, Δz, dirichlet = true)
+    for Δt in (3600.0, 10800.0)
+        result = freeze_column(IMEX(ForwardEuler(NF), BackwardEuler(NF)), Δt; kwargs...)
+        front_error = abs(result.X - result.X_neumann)
+        # temperature error away from the front; the temperature of the cells next to the front depends on how
+        # much of their latent heat they have released, which the step change at t = 0 resolves less well than
+        # the Neumann initial profile
+        away_from_front = abs.(-result.z .- result.X_neumann) .> 2Δz
+        profile_error = maximum(abs, (result.T .- result.T_neumann)[away_from_front])
+        @info "Stefan problem (Dirichlet): IMEX" Δt result.X result.X_neumann front_error profile_error
+        # the front lies within 1 cm of the Neumann front, the tolerance of CryoGrid's benchmark
         @test front_error < 0.01
         @test profile_error < 0.04 * result.ΔT
     end
