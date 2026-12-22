@@ -99,18 +99,20 @@ Aerodynamics scheme that computes the heat exchange coefficient from a log-law n
 skin of the surface,
 
 ```math
-Ri = \\frac{g z_{\\text{ref}} (T_a - T_s)}{T_a^K V_a^2}, \\qquad
+Ri = \\frac{g z_m (\\theta_{va} - \\theta_{vs})}{\\theta_{va} V_a^2}, \\qquad
 C_h = \\max(C_{h,\\min}, C_{hn} F(Ri)), \\qquad
 r_a = \\frac{1}{C_h V_a}
 ```
 
-with the gravitational acceleration `g`, the reference height `z_ref` (see [`PrescribedAtmosphere`](@ref)),
-the air and skin temperatures `Tₐ` and `Tₛ`, the air temperature in Kelvin `Tₐᴷ`, and the wind speed `Vₐ`. The
+with the gravitational acceleration `g`, the effective height `zₘ` above the displacement height (see
+[`compute_roughness_lengths`](@ref)), the virtual potential temperatures of the air and the skin `θ_va` and `θ_vs`
+(see [`compute_bulk_richardson_number`](@ref)), and the wind speed `Vₐ`. The
 neutral coefficient comes from the `surface_roughness` (see [`compute_neutral_exchange_coefficient`](@ref)) and
 the stability factor `F` from the `stability_function` (see [`PiecewiseStabilityFunction`](@ref)). With the defaults,
 the scheme follows PALADYN ([willeitPALADYNV10Comprehensive2016](@cite)) and CLIMBER-X ([willeitEarthSystemModel2022](@cite)):
 the unstable function is Eq. (28) of PALADYN and there is no stable correction. The reference height is that of the atmosphere
-in both `Ri` and `Cₕₙ` (note that CLIMBER-X uses 100 m in `Ri` and 50 m in `Cₕₙ`). The exchange coefficient is
+in both `Ri` and `Cₕₙ` (note that CLIMBER-X uses 100 m in `Ri` and 50 m in `Cₕₙ`), less the displacement height of
+the `surface_roughness`; PALADYN and CLIMBER-X use dry temperatures in `Ri`. The exchange coefficient is
 bounded below by the `minimum_exchange_coefficient` `Cₕ,min` (default `1e-5`, the `drag_min` of SpeedyWeather.jl's
 `BulkRichardsonDrag`), which keeps the aerodynamic resistance finite when the stability factor vanishes, e.g. with
 [`QuadraticCutoffStableFunction`](@ref) beyond its critical Richardson number.
@@ -153,9 +155,21 @@ variables(aero::BulkRichardsonAerodynamics) = variables(aero.surface_roughness)
 """
     $TYPEDSIGNATURES
 
-Compute the bulk Richardson number `Ri = g z_ref (Tₐ - Tₛ) / (Tₐᴷ Vₐ²)` at grid cell `i, j` from the air
-temperature `Tₐ` and the skin temperature `Tₛ` of `fields` (in °C), the air temperature in Kelvin `Tₐᴷ`, and
-the wind speed `Vₐ`. It is positive for a stable stratification (air warmer than the skin).
+Compute the bulk Richardson number at grid cell `i, j`,
+
+    Ri = g zₘ (θ_va − θ_vs) / (θ_va Vₐ²),
+
+with the effective height `zₘ` above the displacement height (see [`compute_roughness_lengths`](@ref)), the wind speed
+`Vₐ`, and the virtual potential temperatures of the air and the skin,
+
+    θ_va = Tₐᴷ (1 + ε qₐ),    θ_vs = Tₛᴷ (1 + ε q_sat(Tₛ)),
+
+computed with `Thermodynamics.virtual_temperature`, where `ε = R_v/R_d − 1`, `qₐ` is the specific humidity of the
+air, and `q_sat(Tₛ)` the saturation specific humidity at the skin temperature. The air temperature input is taken as
+a potential temperature referenced to the surface, and the skin is at the surface, so these are virtual potential
+temperatures referenced to the surface. `Ri` is positive for a stable stratification. The surface is assumed to be
+saturated, which overestimates the buoyancy over dry surfaces; at equal skin and air temperatures, `Ri < 0` under
+unsaturated air.
 """
 @propagate_inbounds function compute_bulk_richardson_number(
         i, j, grid, fields,
@@ -163,14 +177,21 @@ the wind speed `Vₐ`. It is positive for a stable stratification (air warmer th
         constants::PhysicalConstants,
         atmos::AbstractAtmosphere,
     )
+    c = constants.thermodynamics
     g = constants.universal.gravitational_acceleration
     z_ref = reference_height(atmos)
+    (; zₘ) = compute_roughness_lengths(i, j, grid, fields, aero.surface_roughness, z_ref)
     Tₐ = air_temperature(i, j, grid, fields, atmos)
     Tₛ = fields.skin_temperature[i, j, 1]
-    Tₐᴷ = celsius_to_kelvin(constants.thermodynamics, Tₐ)
+    Tₐᴷ = celsius_to_kelvin(c, Tₐ)
+    Tₛᴷ = celsius_to_kelvin(c, Tₛ)
+    qₐ = specific_humidity(i, j, grid, fields, atmos)
+    Δqₛ = compute_specific_humidity_difference(i, j, grid, fields, atmos, constants, Tₛ)
+    qₛ = qₐ + Δqₛ
+    θ_va = Thermodynamics.virtual_temperature(c, Tₐᴷ, qₐ)
+    θ_vs = Thermodynamics.virtual_temperature(c, Tₛᴷ, qₛ)
     Vₐ = windspeed(i, j, grid, fields, atmos)
-    ΔT = Tₐ - Tₛ
-    Ri = g * z_ref * ΔT / (Tₐᴷ * Vₐ^2)
+    Ri = g * zₘ * (θ_va - θ_vs) / (θ_va * Vₐ^2)
     return Ri
 end
 
@@ -189,11 +210,11 @@ the bulk Richardson number at the skin temperature of `fields`, and the `minimum
     )
     z_ref = reference_height(atmos)
     κ = constants.universal.von_karman_constant
-    z₀ₘ = momentum_roughness_length(i, j, grid, fields, aero.surface_roughness)
+    (; z₀ₘ, zₘ) = compute_roughness_lengths(i, j, grid, fields, aero.surface_roughness, z_ref)
     Cₕ_min = aero.minimum_exchange_coefficient
     Cₕₙ = compute_neutral_exchange_coefficient(i, j, grid, fields, aero.surface_roughness, constants, z_ref)
     Ri = compute_bulk_richardson_number(i, j, grid, fields, aero, constants, atmos)
-    F = stability_factor(aero.stability_function, Ri, Cₕₙ, z_ref, z₀ₘ, κ)
+    F = stability_factor(aero.stability_function, Ri, Cₕₙ, zₘ, z₀ₘ, κ)
     Cₕ = max(Cₕ_min, Cₕₙ * F)
     return Cₕ
 end

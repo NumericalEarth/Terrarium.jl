@@ -59,15 +59,15 @@ C_{hn} = \frac{\kappa^2}{\ln(z_m / z_{0m}) \ln(z_h / z_{0h})},
 \end{equation}
 ```
 
-with the von Karman constant $\kappa$, the roughness lengths for momentum $z_{0m}$ and heat $z_{0h}$, and the heights $z_x = \max(z_{\text{ref}}, 10 z_{0x})$, and a correction for the stability of the surface layer based on the bulk Richardson number
+with the von Karman constant $\kappa$, the roughness lengths for momentum $z_{0m}$ and heat $z_{0h}$, and the effective heights $z_x = \max(z_{\text{ref}} - d, 10 z_{0x})$ above the displacement height $d$, and a correction for the stability of the surface layer based on the bulk Richardson number
 
 ```math
 \begin{equation}
-Ri = \frac{g z_{\text{ref}} (T_a - T_s)}{T_a^K V_a^2},
+Ri = \frac{g z_m (\theta_{va} - \theta_{vs})}{\theta_{va} V_a^2}, \qquad \theta_{va} = T_a^K (1 + \epsilon q_a), \qquad \theta_{vs} = T_s^K (1 + \epsilon q_{\text{sat}}(T_s)),
 \end{equation}
 ```
 
-which is positive for a stable stratification (air warmer than the skin). The reference height $z_{\text{ref}}$ is the `altitude` of the [`PrescribedAtmosphere`](@ref), $T_a^K$ is the air temperature in Kelvin, and $V_a$ is the wind speed including its lower bound. The exchange coefficient is
+which is positive for a stable stratification. The reference height $z_{\text{ref}}$ is the `altitude` of the [`PrescribedAtmosphere`](@ref), $T_a^K$ and $T_s^K$ are the air and skin temperatures in Kelvin, $q_a$ is the specific humidity of the air, $q_{\text{sat}}(T_s)$ the saturation specific humidity at the skin temperature, $\epsilon = R_v/R_d - 1 \approx 0.61$, and $V_a$ is the wind speed including its lower bound. The virtual temperatures are computed with `Thermodynamics.virtual_temperature`; since the air temperature input is taken as a potential temperature referenced to the surface (in the coupling with SpeedyWeather.jl, its `surface_air_temperature`) and the skin is at the surface, they are virtual potential temperatures referenced to the surface. The surface is assumed to be saturated on all tiles. This overestimates the surface humidity, and therefore the buoyancy, over dry surfaces, and it makes $Ri < 0$ at equal skin and air temperatures under unsaturated air. The exchange coefficient is
 
 ```math
 \begin{equation}

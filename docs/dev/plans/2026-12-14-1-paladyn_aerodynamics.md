@@ -1,6 +1,6 @@
 # Prescribed and stability-dependent aerodynamic resistance following PALADYN
 
-> Status: **in progress**. Phase 1 and Revisions 1–11 implemented (latest: Revision 9, blended ground humidity difference of `PALADYNCanopyEvapotranspiration`; Revision 10, quadratic-cutoff convergence cases marked broken; Revision 11, review comments on CLIMBER-X `f_s` and a guard on prescribed roughness lengths); the non-convergence of the skin temperature solve with the quadratic cutoff is open (see Future work).
+> Status: **in progress**. Phase 1 and Revisions 1–12 implemented (latest: Revision 9, blended ground humidity difference of `PALADYNCanopyEvapotranspiration`; Revision 10, quadratic-cutoff convergence cases marked broken; Revision 11, review comments on CLIMBER-X `f_s` and a guard on prescribed roughness lengths); Revision 12 (displacement height and virtual potential temperature in $Ri$) implemented; the non-convergence of the skin temperature solve with the quadratic cutoff is open (see Future work).
 
 Date of initial draft: 2026-12-14
 
@@ -553,7 +553,8 @@ A complementary offline test, cheap and independent of the atmosphere: a single 
 ## Known limitations
 
 - Roughness does not depend on vegetation or snow (see Originating prompt, answer 4 of the first list, and the prompt after it): it is the same on both snow tiles and over vegetated and bare surfaces, unless prescribed spatially.
-- No displacement height.
+- No displacement height (until Revision 12, which adds one).
+- The virtual potential temperature of the surface in $Ri$ (Revision 12) uses the saturation specific humidity at the skin temperature on all tiles, i.e. a saturated surface. Over dry soil this overestimates the surface humidity and therefore the buoyancy: the virtual correction $\approx \epsilon\, T\, \Delta q$ with $\epsilon = R_v/R_d - 1 \approx 0.61$ adds about 7 K to the temperature difference for a dry surface at 40 °C under air with $q_a = 0.01$ kg/kg (estimate: $q_{\text{sat}}(40\,°\text{C}) \approx 0.049$ kg/kg at sea level), and it makes $Ri < 0$ at equal surface and air temperature whenever the air is unsaturated. A surface humidity weighted by the ground evaporation resistance factor $\beta$ would remove most of this bias but couples the aerodynamics to the evapotranspiration scheme.
 - The ground–canopy resistance keeps Terrarium's Eq. (30) form and is not stability dependent (see Originating prompt, answer 11 of the first list); CLIMBER-X's default sets it to the bare-soil $r_a$.
 - Momentum exchange is not handled by Terrarium, by design (see Originating prompt, the last prompt): no Terrarium process couples with it, so only $C_h$ is computed. In the published coupling, SpeedyWeather computes the surface momentum flux over land itself (`SurfaceMomentumFlux`, the default of `PrimitiveWetModel`, with the land coefficient `boundary_layer_drag_momentum` of `BulkRichardsonDrag`; `src/models/primitive_wet.jl:92`, `src/parameterizations/surface_fluxes/momentum.jl:35-58`).
 - The vapor conductances lag the skin temperature by one step with `BulkRichardsonAerodynamics` (section 5).
@@ -925,3 +926,64 @@ The prompt refers to two review comments on PR #347 (at `895833bcc`): a comment 
 - Tests: `test/surface/surface_roughness.jl` checks the default, the replacement of a zero and a negative input, and the resulting $C_{hn}$.
 - Verification: `test/surface/surface_roughness.jl` and `test/atmosphere/aerodynamics.jl` pass (304 tests, Julia 1.10, TestEnv).
   Not run: the full suite, the Enzyme tests (`test/differentiability/aerodynamics_diff.jl` uses `PrescribedSurfaceRoughness` with positive inputs and was not changed), and the docs build.
+
+### Revision 12 (2026-12-22, Claude Opus 5.5)
+
+> Let's apply the displacement height and virtual potential temperature changes. Add the revision to the plan.
+
+Status: Approved and implemented.
+
+Origin: review comments on PR #347 (Olivier Bonte, 2026-12-22, on `docs/src/processes/atmosphere/aerodynamics.md`): the neutral exchange coefficient and $Ri$ ignore the displacement height $d$, which matters for offline forcing at a height above the ground (e.g. flux towers over forest, where $(z - d)/z_0$ is needed), whereas in a coupled simulation the height of the atmosphere model is typically taken above $z_0 + d$ (CLM5 Technical Note, atmospheric coupling); and $Ri$ should use virtual potential temperatures (as in SurfaceFluxes.jl), with $d$ entering as in Eq. (6.49) of Bonan's textbook (cited by the reviewer; not checked).
+Design choices confirmed by the reviewer: $d$ is subtracted from the reference height (no separate coupled/offline switch); the surface humidity in the virtual temperature of the surface is the saturation humidity at the skin temperature on all tiles.
+
+**Displacement height**
+
+- `ConstantSurfaceRoughness` and `PrescribedSurfaceRoughness` both get a plain field `displacement_height` (m, default 0), neither an `@param` field, so that it is not exposed as a tunable parameter, nor an input field (reviewer's instructions); an accessor `displacement_height(i, j, grid, fields, roughness)` returns it.
+  A spatially varying displacement height (e.g. following canopy height in gridded offline runs) is left for later, e.g. with the vegetation-dependent roughness of #344; in coupled runs $d$ is 0 anyway, and site runs need a single value.
+- A kernel function `compute_roughness_lengths(i, j, grid, fields, roughness, z_ref)` returns the named tuple `(; z₀ₘ, z₀ₕ, d, zₘ, zₕ)`, so that the roughness lengths are read once per call; the effective heights above the displacement height replace the reference height in the neutral coefficient, $z_x = \max(z_{\text{ref}} - d,\ 10\, z_{0x})$, so that
+  $$C_{hn} = \frac{\kappa^2}{\ln(z_m/z_{0m})\,\ln(z_h/z_{0h})},$$
+  and the same $z_m$ is used in $Ri$ and in `LouisUnstableFunction` ($1 + z_m/z_{0m}$).
+  The cap at ten roughness lengths keeps both positive when $d$ approaches $z_{\text{ref}}$.
+- With the default $d = 0$, the results are unchanged except where $z_{\text{ref}} < 10\, z_{0m}$, where $Ri$ now uses $10\, z_{0m}$ instead of $z_{\text{ref}}$ (previously the cap applied only to $C_{hn}$).
+- Docs: for offline forcing at a height above the ground, $d$ is set (e.g. about two thirds of the canopy height, a rule of thumb to be referenced or flagged); for coupled runs in which the reference height is already above $z_0 + d$, $d = 0$.
+
+**Virtual potential temperature in $Ri$**
+
+$$Ri = \frac{g\, z_m\, (\theta_{va} - \theta_{vs})}{\theta_{va}\, V_a^2}, \qquad \theta_{va} = T_a^K (1 + \epsilon\, q_a), \qquad \theta_{vs} = T_s^K (1 + \epsilon\, q_{\text{sat}}(T_s)),$$
+
+with $\epsilon = R_v/R_d - 1$ from `ThermodynamicConstants` (about 0.608 with the defaults), the specific humidity of the air $q_a$ from the atmosphere, and the saturation specific humidity at the skin temperature $q_{\text{sat}}(T_s) = q_a + \Delta q(T_s)$ from `compute_specific_humidity_difference` (over water or ice as in the existing saturation function).
+- The air temperature input is taken as a potential temperature referenced to the surface, as before (Background, coupling with `surface_air_temperature`).
+- The virtual temperatures are computed with `Thermodynamics.virtual_temperature(c, T, q)` (Thermodynamics.jl 1.3.0, `air_temperatures.jl:299`), $T R_m/R_d$ with the moist-air gas constant, which equals $T(1 + \epsilon q)$ for vapor only; it needs only `R_d` and `R_v`, which `ThermodynamicConstants` provides, and agrees with the closed form to machine precision for the default constants (checked for $T = 283.15$ K, $q = 0.008$ kg/kg: 284.5267965302212 K from both).
+  Since the air temperature input is already referenced to the surface and the skin is at the surface, these are virtual potential temperatures referenced to the surface.
+  `Thermodynamics.virtual_pottemp(c, T, ρ, q)` references the potential temperature to `p_ref_theta` (100 kPa by default in Thermodynamics.jl) through the Exner function at the pressure computed from `T` and `ρ`; with Terrarium's constants it fails with a `MethodError`, because `ThermodynamicConstants` does not define `p_ref_theta`.
+  With one pressure input for both levels, the Exner factor would multiply $\theta_{va}$ and $\theta_{vs}$ alike and cancel in $Ri$ (up to the weak humidity dependence of its exponent $R_m/c_{pm}$), so it is not used.
+- $Ri$ depends on the skin temperature through $q_{\text{sat}}(T_s)$ as well, smoothly, so the skin temperature solve is unchanged in structure.
+- Consequences to record in the docs: at equal surface and air temperature, $Ri < 0$ under unsaturated air, so the unstable branch applies; the saturated-surface assumption overestimates the buoyancy over dry soil (Known limitations).
+- `PrescribedAerodynamicResistance` and `ConstantAerodynamics` are unaffected.
+
+**Tests**
+
+- `test/surface/surface_roughness.jl`: default `displacement_height` of both roughness types, that it is neither a parameter nor an input, `compute_roughness_lengths`, $C_{hn}$ with $d > 0$ against the closed form, and the cap when $d$ approaches $z_{\text{ref}}$.
+- `test/atmosphere/aerodynamics.jl`: $Ri$ against the closed form with $d$ and virtual temperatures; $Ri = 0$ at equal temperatures under saturated air and $Ri < 0$ under unsaturated air; update the existing $Ri$ and drag coefficient expectations that use the dry form.
+- Rerun `test/surface/skin_temperature.jl` (the broken quadratic-cutoff counts may change) and the surface hydrology tests.
+- The Enzyme test file `test/differentiability/aerodynamics_diff.jl` is not changed; if it is, it is run locally.
+
+**Docs**
+
+- `docs/src/processes/atmosphere/aerodynamics.md`: the $C_{hn}$ and $Ri$ equations with $d$ and virtual potential temperatures, and the two consequences above.
+- `docs/src/processes/surface_energy/surface_roughness.md`: the displacement height and its offline/coupled use.
+
+Not changed: the diagnostics in `experiments/diagnostics/surface_fluxes/` are not rerun; their saved outputs refer to the dry $Ri$.
+
+**Implementation and verification**
+
+> I would drop it and make it a field, I think. That can always be changed later. Update the plan revision too.
+
+> you're calling the roughness length methods twice. could you just change compute_effective_heights to compute_roughness_lengths and then return all of the relevant values in a named tuple?
+
+- The displacement height is a plain field of both roughness types (see above); the input field of `PrescribedSurfaceRoughness` and its guard, part of an intermediate version, were dropped on the reviewer's instruction.
+- `compute_roughness_lengths` replaces the intermediate `compute_effective_heights` and is used by `compute_neutral_exchange_coefficient`, `compute_bulk_richardson_number`, and `drag_coefficient`, which therefore no longer read the momentum roughness length separately.
+- Tests (`test/atmosphere/aerodynamics.jl`): a helper `virtual_richardson` evaluates the closed form with the virtual temperatures written out by hand; the neutral test now checks $Ri < 0$ at equal temperatures under unsaturated air and $Ri \approx 0$ under saturated air (air humidity iterated to saturation), with a drag coefficient within a relative tolerance of 10⁻⁴ of $C_{hn}$, since the square root of the default unstable function amplifies the residual $|Ri|$ of order 10⁻¹⁴; the saturation test of `InverseLinearStableFunction` uses $\theta_{va}$ in the limit and takes $C_{hn}$ from `compute_neutral_exchange_coefficient`, because the drag coefficient at equal temperatures is no longer neutral; the tile test compares with `virtual_richardson`.
+  The test of the default of `InverseLinearStableFunction` expects the default $f_s = 11.5$ (BATS) set by the reviewer before this revision.
+- Verification (Julia 1.10, TestEnv): `test/surface/surface_roughness.jl` and `test/atmosphere/aerodynamics.jl` pass (320 tests); `test/surface/skin_temperature.jl` and `test/surface/hydrology/` pass (33,432 tests) with the 2 broken quadratic-cutoff tests of Revision 10 unchanged.
+  Not run: the full suite, the Enzyme tests (`test/differentiability/aerodynamics_diff.jl` is unchanged), the Reactant tests, and the docs build.

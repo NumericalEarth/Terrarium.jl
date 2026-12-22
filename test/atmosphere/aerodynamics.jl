@@ -32,6 +32,22 @@ end
 drag_coefficient_at(setup) = Terrarium.drag_coefficient(1, 1, setup.grid, setup.state, setup.atmosphere.aerodynamics, setup.constants, setup.atmosphere)
 resistance_at(setup) = Terrarium.aerodynamic_resistance(1, 1, setup.grid, setup.state, setup.constants, setup.atmosphere)
 richardson_at(setup) = Terrarium.compute_bulk_richardson_number(1, 1, setup.grid, setup.state, setup.atmosphere.aerodynamics, setup.constants, setup.atmosphere)
+# bulk Richardson number g zₘ (θ_va − θ_vs) / (θ_va Vₐ²) with the virtual temperatures T (1 + ε q) written out by hand,
+# for a saturated surface at the skin temperature `Tₛ` (°C)
+function virtual_richardson(grid, fields, atmosphere, constants, Tₛ)
+    c = constants.thermodynamics
+    g = constants.universal.gravitational_acceleration
+    ε = c.gas_constant_water_vapor / c.gas_constant_dry_air - 1
+    (; zₘ) = Terrarium.compute_roughness_lengths(1, 1, grid, fields, atmosphere.aerodynamics.surface_roughness, atmosphere.altitude)
+    Tₐ = Terrarium.air_temperature(1, 1, grid, fields, atmosphere)
+    qₐ = Terrarium.specific_humidity(1, 1, grid, fields, atmosphere)
+    qₛ = qₐ + Terrarium.compute_specific_humidity_difference(1, 1, grid, fields, atmosphere, constants, Tₛ)
+    θ_va = Terrarium.celsius_to_kelvin(c, Tₐ) * (1 + ε * qₐ)
+    θ_vs = Terrarium.celsius_to_kelvin(c, Tₛ) * (1 + ε * qₛ)
+    Vₐ = Terrarium.windspeed(1, 1, grid, fields, atmosphere)
+    return g * zₘ * (θ_va - θ_vs) / (θ_va * Vₐ^2)
+end
+
 sensible_heat_flux_at(setup) = Terrarium.compute_sensible_heat_flux(
     1, 1, setup.grid, setup.state, setup.seb.turbulent_fluxes, setup.seb.skin_temperature, setup.constants, setup.atmosphere,
 )
@@ -103,7 +119,8 @@ end
     prescribed = BulkRichardsonAerodynamics(NF; surface_roughness = PrescribedSurfaceRoughness(NF))
     @test map(Terrarium.varname, Terrarium.variables(prescribed)) == (:momentum_roughness_length, :heat_roughness_length)
     # the inverse-linear form defaults to f_s = 1
-    @test InverseLinearStableFunction(NF).stable_factor == 1
+    # default f_s = 11.5 of BATS
+    @test InverseLinearStableFunction(NF).stable_factor == 11.5
     @test InverseLinearStableFunction(NF; stable_factor = 2).stable_factor == 2
     # the new types are isbits so that they can be passed to GPU kernels
     for aero in (
@@ -126,16 +143,26 @@ end
         (; grid, state, atmosphere, constants) = setup
         z_ref = atmosphere.altitude
         Cₕₙ = Terrarium.compute_neutral_exchange_coefficient(1, 1, grid, state, aerodynamics.surface_roughness, constants, z_ref)
-        @test richardson_at(setup) == 0
-        @test drag_coefficient_at(setup) == Cₕₙ
-        @test resistance_at(setup) ≈ 1 / (Cₕₙ * 3)
-        # bulk Richardson number g z (Tₐ - Tₛ) / (Tₐᴷ Vₐ²)
+        # at equal skin and air temperatures under unsaturated air, the saturated surface is lighter: Ri < 0
+        @test richardson_at(setup) < 0
+        @test richardson_at(setup) ≈ virtual_richardson(grid, state, atmosphere, constants, NF(5)) rtol = 100 * eps(NF)
+        # under saturated air the virtual temperatures are equal: neutral, Cₕ = Cₕₙ
+        q_sat = state.specific_humidity[1, 1]
+        for _ in 1:5
+            q_sat += Terrarium.compute_specific_humidity_difference(1, 1, grid, state, atmosphere, constants, NF(5))
+            set!(state.specific_humidity, q_sat)
+        end
+        @test abs(richardson_at(setup)) < sqrt(eps(NF))
+        # the square root of the default unstable function amplifies the residual |Ri| (infinite slope at Ri = 0)
+        @test drag_coefficient_at(setup) ≈ Cₕₙ rtol = 1.0e-4
+        @test resistance_at(setup) ≈ 1 / (Cₕₙ * 3) rtol = 1.0e-4
+        # stable and unstable sides against the closed form with virtual temperatures
+        set!(state.specific_humidity, NF(1.0e-3))
         set!(state.skin_temperature, NF(-5))
-        g = constants.universal.gravitational_acceleration
-        Tₐᴷ = Terrarium.celsius_to_kelvin(constants.thermodynamics, NF(5))
-        @test richardson_at(setup) ≈ g * z_ref * 10 / (Tₐᴷ * 9) rtol = 10 * eps(NF)
+        @test richardson_at(setup) ≈ virtual_richardson(grid, state, atmosphere, constants, NF(-5)) rtol = 100 * eps(NF)
         @test richardson_at(setup) > 0
         set!(state.skin_temperature, NF(15))
+        @test richardson_at(setup) ≈ virtual_richardson(grid, state, atmosphere, constants, NF(15)) rtol = 100 * eps(NF)
         @test richardson_at(setup) < 0
         @test eltype(drag_coefficient_at(setup)) == NF
     end
@@ -244,15 +271,19 @@ end
     # the flux is directed downward (negative) and its magnitude increases monotonically with Tₐ - Tₛ
     @test all(<(0), Hs)
     @test all(diff(abs.(Hs)) .> 0)
-    # saturation value: |H| → ρₐ cₐ Cₕₙ Tₐᴷ Vₐ³ / (fₛ g z_ref)
+    # saturation value: |H| → ρₐ cₐ Cₕₙ θ_va Vₐ³ / (fₛ g z_ref)
     setup = build_aerodynamics_test_state(NF, aerodynamics; air_temperature = Tₐ, skin_temperature = Tₐ, windspeed = Vₐ)
     (; grid, state, atmosphere, constants) = setup
     ρₐ = Terrarium.air_density(1, 1, grid, state, atmosphere, constants)
     cₐ = Terrarium.specific_heat_capacity_moist_air(constants.thermodynamics, state.specific_humidity[1, 1])
-    Cₕₙ = drag_coefficient_at(setup)
-    Tₐᴷ = Terrarium.celsius_to_kelvin(constants.thermodynamics, Tₐ)
+    # the neutral coefficient itself: at equal temperatures under unsaturated air, Ri < 0 and Cₕ > Cₕₙ
+    Cₕₙ = Terrarium.compute_neutral_exchange_coefficient(1, 1, grid, state, aerodynamics.surface_roughness, constants, atmosphere.altitude)
+    # with the virtual temperature of the air θ_va = Tₐᴷ (1 + ε qₐ) in the denominator of Ri
+    c = constants.thermodynamics
+    ε = c.gas_constant_water_vapor / c.gas_constant_dry_air - 1
+    θ_va = Terrarium.celsius_to_kelvin(c, Tₐ) * (1 + ε * state.specific_humidity[1, 1])
     g = constants.universal.gravitational_acceleration
-    H_sat = ρₐ * cₐ * Cₕₙ * Tₐᴷ * Vₐ^3 / (fₛ * g * atmosphere.altitude)
+    H_sat = ρₐ * cₐ * Cₕₙ * θ_va * Vₐ^3 / (fₛ * g * atmosphere.altitude)
     @test abs(Hs[end]) ≈ H_sat rtol = 1.0e-3
     @test abs(Hs[end]) < H_sat
 end
@@ -360,11 +391,8 @@ end
     # each tile evaluates the stability at its own skin temperature
     Ri_sf = Terrarium.compute_bulk_richardson_number(1, 1, grid, fields_sf, aerodynamics, constants, atmosphere)
     Ri_sn = Terrarium.compute_bulk_richardson_number(1, 1, grid, fields_sn, aerodynamics, constants, atmosphere)
-    g = constants.universal.gravitational_acceleration
-    Tₐ = state.air_temperature[1, 1]
-    Tₐᴷ = Terrarium.celsius_to_kelvin(constants.thermodynamics, Tₐ)
-    @test Ri_sf ≈ g * atmosphere.altitude * (Tₐ - Tₛ_sf) / (Tₐᴷ * 9)
-    @test Ri_sn ≈ g * atmosphere.altitude * (Tₐ - Tₛ_sn) / (Tₐᴷ * 9)
+    @test Ri_sf ≈ virtual_richardson(grid, fields_sf, atmosphere, constants, Tₛ_sf)
+    @test Ri_sn ≈ virtual_richardson(grid, fields_sn, atmosphere, constants, Tₛ_sn)
     @test Ri_sf != Ri_sn
 
     # energy closure of the aggregation is unchanged: the grid-cell fluxes are the area-weighted tile means
