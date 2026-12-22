@@ -85,9 +85,9 @@ F(Ri, C_{hn}) = F_u(\min(Ri, 0), C_{hn}) F_s(\max(Ri, 0)),
 
 with an unstable branch $F_u \ge 1$ and a stable branch $F_s \le 1$, so that any unstable function can be combined with any stable function. Both are evaluated at the limited argument, so that the product is branch-free, $F_u = 1$ for a stable stratification, and $F_s = 1$ for an unstable one. With the defaults, the scheme follows PALADYN ([willeitPALADYNV10Comprehensive2016](@cite)) and the land component of CLIMBER-X ([willeitEarthSystemModel2022](@cite)).
 
-Differences from CLIMBER-X, which uses 100 m in $Ri$ and 50 m in $C_{hn}$ (`climber-x` commit `8914c70`): the reference height of the atmosphere is used for both, so that for the default of 10 m, thus $Ri$ is a tenth of the CLIMBER-X value for the same temperature difference and wind.
-Since $Ri \propto z_{\text{ref}}$, the linear unstable function depends only on the product $f_u z_{\text{ref}}$; its default $f_u = 20$ reproduces CLIMBER-X's $f_u = 2$ at 100 m for the default reference height of 10 m.
-The defaults of the square-root unstable function ($b = 24.5$ from the PALADYN paper) and of the quadratic cutoff ($Ri_c = 1$, from [friersonGrayRadiationAquaplanetMoist2006](@cite), where $Ri$ refers to the lowest model level) are not rescaled.
+Differences from CLIMBER-X, which uses 100 m in $Ri$ and 50 m in $C_{hn}$ (`climber-x` commit `8914c70`): the reference height of the atmosphere is used for both, so that for the default of 10 m, $Ri$ is a tenth of the CLIMBER-X value for the same temperature difference and wind.
+Since $Ri \propto z_{\text{ref}}$, the linear unstable function (see below) depends only on the product of its factor $f_u$ and $z_{\text{ref}}$; its default $f_u = 20$ reproduces CLIMBER-X's $f_u = 2$ at 100 m for the default reference height of 10 m.
+The defaults of the coefficient $b$ of the square-root unstable function ($b = 24.5$ from the PALADYN paper) and of the critical Richardson number $Ri_c$ of the quadratic cutoff stable function ($Ri_c = 1$, from [friersonGrayRadiationAquaplanetMoist2006](@cite), where $Ri$ refers to the lowest model level) are not rescaled.
 
 All parameters of the stability functions are empirical: they were determined for a particular forcing reference height and may need to be recalibrated when the `altitude` of the atmosphere, i.e. the height of the forcing, differs from it. There is no wind offset in $Ri$ other than the lower bound on the wind speed. There are no clamps on $Ri$ or $r_a$, and $C_h$ is bounded only by $C_{h,\min}$.
 
