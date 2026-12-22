@@ -31,6 +31,17 @@ using Terrarium: BulkRichardsonAerodynamics, ConstantSurfaceRoughness, Prescribe
     @test Terrarium.compute_neutral_exchange_coefficient(1, 1, grid, state, constant, constants, z) ≈ C_expected
     @test Terrarium.compute_neutral_exchange_coefficient(1, 1, grid, state, prescribed, constants, z) ≈ C_expected
 
+    @testset "nonpositive prescribed roughness lengths" begin
+        # zeros (e.g. in masked cells) and negative values are replaced by the minimum roughness length
+        @test PrescribedSurfaceRoughness(NF).minimum_roughness_length == 1.0e-5
+        set!(state.momentum_roughness_length, 0.0)
+        set!(state.heat_roughness_length, -1.0)
+        @test Terrarium.momentum_roughness_length(1, 1, grid, state, prescribed) == 1.0e-5
+        @test Terrarium.heat_roughness_length(1, 1, grid, state, prescribed) == 1.0e-5
+        C_min = Terrarium.compute_neutral_exchange_coefficient(1, 1, grid, state, prescribed, constants, z)
+        @test C_min ≈ κ^2 / log(z / 1.0e-5)^2
+    end
+
     @testset "cap at ten roughness lengths" begin
         # for a reference height below the roughness length, the heights are 10 z₀ and the logarithms equal ln(10)
         C_capped = Terrarium.compute_neutral_exchange_coefficient(1, 1, grid, state, constant, constants, 0.001)

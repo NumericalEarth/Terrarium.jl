@@ -39,7 +39,7 @@ Terrarium.ConstantSurfaceRoughness
 
 ### Prescribed surface roughness
 
-The roughness lengths are input fields `momentum_roughness_length` and `heat_roughness_length`, e.g. from a roughness map or from the land roughness of an atmosphere model.
+The roughness lengths are input fields `momentum_roughness_length` and `heat_roughness_length`, e.g. from a roughness map or from the land roughness of an atmosphere model. Input values that are not positive, such as zeros in masked cells, are replaced by `minimum_roughness_length` (default $10^{-5}$ m), since a zero roughness length gives an infinite logarithm in $C_{hn}$ and NaN adjoints.
 
 ```@docs; canonical = false
 PrescribedSurfaceRoughness

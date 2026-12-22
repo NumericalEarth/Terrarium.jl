@@ -44,11 +44,19 @@ Return the aerodynamic roughness length for heat (m) at grid cell `i, j`.
 
 Surface roughness with the aerodynamic roughness lengths for momentum and heat given as input fields,
 e.g. from a roughness map or from the land roughness of an atmosphere model. The defaults of the inputs are
-those of [`ConstantSurfaceRoughness`](@ref).
-"""
-struct PrescribedSurfaceRoughness{NF} <: AbstractSurfaceRoughness{NF} end
+those of [`ConstantSurfaceRoughness`](@ref). Input values that are not positive (e.g. zeros in masked cells) are
+replaced by `minimum_roughness_length`, since a zero roughness length gives an infinite logarithm in the neutral
+exchange coefficient and NaN adjoints.
 
-PrescribedSurfaceRoughness(::Type{NF}) where {NF} = PrescribedSurfaceRoughness{NF}()
+Properties:
+$FIELDS
+"""
+@parameterized @kwdef struct PrescribedSurfaceRoughness{NF} <: AbstractSurfaceRoughness{NF}
+    "Roughness length (m) used in place of input roughness lengths that are not positive"
+    @param minimum_roughness_length::NF = 1.0e-5 (bounds = Positive,)
+end
+
+PrescribedSurfaceRoughness(::Type{NF}; kwargs...) where {NF} = PrescribedSurfaceRoughness{NF}(; kwargs...)
 
 """
     $TYPEDSIGNATURES
@@ -60,9 +68,15 @@ variables(::PrescribedSurfaceRoughness{NF}) where {NF} = (
     input(:heat_roughness_length, Surface(XY()), default = NF(0.01 * exp(-2)), units = u"m", desc = "Aerodynamic roughness length for heat"),
 )
 
-@propagate_inbounds momentum_roughness_length(i, j, grid, fields, ::PrescribedSurfaceRoughness) = fields.momentum_roughness_length[i, j, 1]
+@propagate_inbounds function momentum_roughness_length(i, j, grid, fields, roughness::PrescribedSurfaceRoughness)
+    z₀ₘ = fields.momentum_roughness_length[i, j, 1]
+    return ifelse(z₀ₘ > zero(z₀ₘ), z₀ₘ, roughness.minimum_roughness_length)
+end
 
-@propagate_inbounds heat_roughness_length(i, j, grid, fields, ::PrescribedSurfaceRoughness) = fields.heat_roughness_length[i, j, 1]
+@propagate_inbounds function heat_roughness_length(i, j, grid, fields, roughness::PrescribedSurfaceRoughness)
+    z₀ₕ = fields.heat_roughness_length[i, j, 1]
+    return ifelse(z₀ₕ > zero(z₀ₕ), z₀ₕ, roughness.minimum_roughness_length)
+end
 
 """
     $TYPEDSIGNATURES
