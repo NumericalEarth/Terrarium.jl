@@ -781,6 +781,77 @@ end
     end
 end
 
+@testset "Implicit skin temperature: cold, calm, clear night over a rough surface" begin
+    # Clear-sky night (no shortwave, low downwelling longwave) with weak wind over a rough, forest-like surface
+    # (z₀ₘ = 1 m, an order of magnitude from memory), where the surface cools below the air and the stable branches
+    # matter most; bare saturated soil and a deep snowpack
+    grid = ColumnGrid(CPU(), Float64, UniformSpacing(Δz = 0.01, N = 100))
+    NF = eltype(grid)
+    surface_roughness = Terrarium.ConstantSurfaceRoughness(NF; momentum_roughness_length = 1.0, heat_roughness_length = exp(-2))
+    # (name, stable function, broken on snow): with the quadratic cutoff, the snow tile does not converge in some of these
+    # cases (non-monotonic residual, see the cold-snow testset); they are recorded as broken until the solver is safeguarded
+    stable_functions = (
+        ("no stable correction", Terrarium.NoStableCorrection(NF), false),
+        ("inverse linear", Terrarium.InverseLinearStableFunction(NF), false),
+        ("quadratic cutoff", Terrarium.QuadraticCutoffStableFunction(NF), true),
+    )
+    LW_range = NF.([150.0, 180.0, 220.0])
+    T_air_range = NF.([-30.0, -15.0, 0.0])
+    wind_range = NF.([0.5, 1.0, 2.0])
+    humid_range = NF.([0.5, 1.0])
+    for (stable_name, stable, broken_on_snow) in stable_functions
+        aerodynamics = Terrarium.BulkRichardsonAerodynamics(NF; surface_roughness, stability_function = Terrarium.PiecewiseStabilityFunction(NF; stable))
+        atmosphere = Terrarium.PrescribedAtmosphere(NF; aerodynamics)
+        soil = SoilEnergyWaterCarbon(NF; hydrology = SoilHydrology(NF, RichardsEq()))
+        model = LandModel(grid; soil, snow = SingleLayerSnow(NF), vegetation = PrescribedVegetation(NF), atmosphere, surface_energy_balance = SurfaceEnergyBalance(NF))
+        state = initialize(model).state
+        @testset "$stable_name, $surface_name" for (surface_name, snow_water_equivalent) in (("bare saturated soil", zero(NF)), ("deep snow", NF(0.5)))
+            broken = broken_on_snow && snow_water_equivalent > 0
+            converged = Bool[]
+            for (LW, T_air, wind, humid) in Iterators.product(LW_range, T_air_range, wind_range, humid_range)
+                test_state = deepcopy(state)
+                inputs = (;
+                    surface_shortwave_down = zero(NF),
+                    surface_longwave_down = LW,
+                    air_pressure = NF(101_325),
+                    air_temperature = T_air,
+                    relative_humidity = humid,
+                    ground_temperature = T_air + NF(5),
+                    windspeed = wind,
+                    snow_water_equivalent,
+                )
+                if broken
+                    set_skin_temperature_inputs!(test_state, grid, model; inputs...)
+                    ok = skin_temperature_converged(test_state, grid, model)
+                else
+                    test_skin_temperature_solve!(test_state, grid, model; inputs...)
+                    ok = true
+                end
+                # repeated solves under fixed forcing do not oscillate between steps
+                Ts = [test_state.skin_temperature[1, 1]]
+                for _ in 1:6
+                    Terrarium.update_state!(test_state, model, InputSources(NF))
+                    push!(Ts, test_state.skin_temperature[1, 1])
+                end
+                ΔTs = diff(Ts)
+                checks = (
+                    all(isfinite, Ts),
+                    abs(ΔTs[end]) < 1.0e-3,
+                    !any(i -> ΔTs[i] * ΔTs[i + 1] < 0 && abs(ΔTs[i]) > 1.0e-3, 1:(length(ΔTs) - 1)),
+                )
+                if broken
+                    push!(converged, ok && all(checks))
+                else
+                    for check in checks
+                        @test check
+                    end
+                end
+            end
+            broken && @test_broken all(converged)
+        end
+    end
+end
+
 @testset "PALADYNCanopyEvapotranspiration: ground humidity difference blended with the canopy cover" begin
     NF = Float64
     grid = ColumnGrid(CPU(), NF, ExponentialSpacing(N = 10))

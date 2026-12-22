@@ -1,6 +1,6 @@
 # Prescribed and stability-dependent aerodynamic resistance following PALADYN
 
-> Status: **in progress**. Phase 1 and Revisions 1–12 implemented (latest: Revision 9, blended ground humidity difference of `PALADYNCanopyEvapotranspiration`; Revision 10, quadratic-cutoff convergence cases marked broken; Revision 11, review comments on CLIMBER-X `f_s` and a guard on prescribed roughness lengths); Revision 12 (displacement height and virtual potential temperature in $Ri$) implemented; the non-convergence of the skin temperature solve with the quadratic cutoff is open (see Future work).
+> Status: **in progress**. Phase 1 and Revisions 1–12 implemented (latest: Revision 9, blended ground humidity difference of `PALADYNCanopyEvapotranspiration`; Revision 10, quadratic-cutoff convergence cases marked broken; Revision 11, review comments on CLIMBER-X `f_s` and a guard on prescribed roughness lengths); Revision 12 (displacement height and virtual potential temperature in $Ri$) implemented; Revision 13 (regularized square root of `SquareRootUnstableFunction`) proposed; the non-convergence of the skin temperature solve with the quadratic cutoff is open (see Future work).
 
 Date of initial draft: 2026-12-14
 
@@ -987,3 +987,37 @@ Not changed: the diagnostics in `experiments/diagnostics/surface_fluxes/` are no
   The test of the default of `InverseLinearStableFunction` expects the default $f_s = 11.5$ (BATS) set by the reviewer before this revision.
 - Verification (Julia 1.10, TestEnv): `test/surface/surface_roughness.jl` and `test/atmosphere/aerodynamics.jl` pass (320 tests); `test/surface/skin_temperature.jl` and `test/surface/hydrology/` pass (33,432 tests) with the 2 broken quadratic-cutoff tests of Revision 10 unchanged.
   Not run: the full suite, the Enzyme tests (`test/differentiability/aerodynamics_diff.jl` is unchanged), the Reactant tests, and the docs build.
+
+### Revision 13 (2026-12-22, Claude Opus 5.5)
+
+> Apply the regularization fix for the root
+
+Status: proposed, awaiting approval of the design below.
+
+Origin: review comment on PR #347 (Maximilian Gelbrecht, `stability_functions.jl:90`): the unstable factor of `SquareRootUnstableFunction`, $F_u = 1 + b\sqrt{-C_{hn} Ri}$, has an infinite slope at $Ri = 0$, which can slow the convergence of the skin temperature solve near $T_s = T_a$.
+The sensible heat flux keeps a finite slope there (the square root is multiplied by $\Delta T$), but the latent heat flux, $r_a$, and the vapor conductances do not: near neutral, $LE \propto F_u\,\Delta q(T_s)$ with $\Delta q \neq 0$, so $dLE/dT_s \propto 1/\sqrt{T_s - T_a}$ on the unstable side (cusp seen in the residual scan of Revision 9).
+Since Revision 12, neutral at equal temperatures requires saturated air, so the cusp is no longer at $T_s = T_a$ but at equal virtual temperatures; the issue is unchanged.
+
+- Replace the square root by a regularized one,
+  $$F_u = 1 + b\left(\sqrt{-C_{hn} Ri + \epsilon^2} - \epsilon\right),$$
+  which is smooth at $Ri = 0$ with the slope $dF_u/d(-Ri) = b\,C_{hn}/(2\epsilon)$ and tends to the original form for $-C_{hn} Ri \gg \epsilon^2$, keeping the free-convection limit.
+- $\epsilon$ is a plain field `regularization` of `SquareRootUnstableFunction` (numerical, not a calibration parameter; bounds positive enforced in the keyword constructor), with the default $\epsilon = 10^{-4}$.
+  Effect on $F_u$ with $b = 24.5$ and $C_{hn} = 2.6 \times 10^{-3}$ (computed by a one-line script, output in the session scratchpad `sqrt_regularization_table.txt`):
+
+  | $\epsilon$ | slope at $Ri = 0$ | change of $F_u$ at $Ri = -10^{-3}, -10^{-2}, -10^{-1}, -1$ |
+  |---|---|---|
+  | $10^{-3}$ | 32 | −1.7 %, −2.0 %, −1.7 %, −1.1 % |
+  | $3 \times 10^{-4}$ | 106 | −0.6 %, −0.6 %, −0.5 %, −0.3 % |
+  | $10^{-4}$ | 318 | −0.2 %, −0.2 %, −0.2 %, −0.1 % |
+  | $3 \times 10^{-5}$ | 1062 | −0.07 %, −0.07 %, −0.05 %, −0.03 % |
+
+- With $\epsilon > 0$ the argument of the square root is positive, so the `ifelse` guard for the adjoint at $x = 0$ is no longer needed and is removed; the unstable branch still uses $x = \min(Ri, 0)$, so $F_u = 1$ on the stable side.
+- `LouisUnstableFunction` is unchanged: its slope at $Ri = 0$ is finite ($-3b$).
+- Tests: the example values of `SquareRootUnstableFunction` in `test/atmosphere/aerodynamics.jl` against the regularized closed form, a finite slope at $Ri = 0$ equal to $b C_{hn}/(2\epsilon)$, and the free-convection limit; the Enzyme test of the adjoint at exactly $Ri = 0$ (Revision 12 follow-up) checks the finite slope; rerun the skin temperature, hydrology, and aerodynamics Enzyme tests.
+- New testset in `test/surface/skin_temperature.jl`, "Implicit skin temperature: cold, calm, clear night over a rough surface" (reviewer's request, following the review comment on the quadratic cutoff by Maximilian Gelbrecht, which names this scenario as the one where several roots occur): the `LandModel` of the cold-snow testset without snow (snow-free, bare saturated soil) and with snow (SWE 0.5 m), `BulkRichardsonAerodynamics` with `ConstantSurfaceRoughness(z₀ₘ = 1 m, z₀ₕ = z₀ₘ e⁻²)` (a forest-like roughness; order of magnitude from memory, to verify) and $d = 0$, for each stable branch at its default (none, inverse linear with $f_s = 11.5$, quadratic cutoff); clear sky (SW↓ 0, LW↓ 150, 180, and 220 W m⁻²), air −30, −15, and 0 °C with the ground 5 K warmer than the air, wind 0.5, 1, and 2 m s⁻¹, RH 0.5 and 1.0, 101.325 kPa; each case solved once with the convergence checks of `test_skin_temperature_solve!` and then repeated (the 6-step loop of the seed sweep).
+  Quadratic-cutoff cases that do not converge are recorded with `@test_broken`, as in Revision 10; the other branches are expected to pass.
+- Evaluation script (`experiments/diagnostics/surface_fluxes/run_column_surface_fluxes.jl`, reviewer's request): a new scenario `rough_night`, a cold, calm, clear night over a rough surface, run over the same multi-day cycle as the other scenarios: no shortwave ($S_{\max} = 0$, polar night), $\bar T = -15$ °C with $\Delta T = 3$ K, clear-sky emissivity 0.65 (as `winter_calm`), RH 0.8, a constant wind of 1 m s⁻¹, initial soil temperature −15 °C, and $z_{0m} = 1$ m ($z_{0h} = z_{0m} e^{-2}$).
+  The roughness becomes a scenario parameter (default 0.01 m, so the existing scenarios are unchanged) used by all `BulkRichardsonAerodynamics` configurations through `ConstantSurfaceRoughness`, by the neutral resistance of the `prescribed` configuration, and by the $C_h$–$Ri$ figure; the header comment and `README.md` list the new scenario.
+  The script's post-processing still computes $Ri$ in the dry form (`richardson_number`, `run_column_surface_fluxes.jl:190-195`); it is updated to the virtual-temperature form of Revision 12, with the recorded specific humidity and the saturation humidity at the recorded skin temperature.
+  The new scenario is run once with the defaults and its table reported; the saved outputs of the other scenarios are not rerun.
+- Docs: the unstable functions on `docs/src/processes/atmosphere/aerodynamics.md` and the docstring of `SquareRootUnstableFunction` give the regularized form and say that it departs from PALADYN Eq. (28) by at most about 0.2 % in $F_u$ with the default.

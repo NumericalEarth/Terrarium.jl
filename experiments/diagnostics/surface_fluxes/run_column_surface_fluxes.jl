@@ -5,7 +5,7 @@
 #
 #     julia --project=experiments/diagnostics experiments/diagnostics/surface_fluxes/run_column_surface_fluxes.jl [<scenario> [<vegetation> [<days> [<min_windspeed> [<Ri_c>]]]]]
 #
-# with <scenario> one of `summer_windy` (default), `summer_calm`, `winter_windy`, or `winter_calm`, <vegetation> one of `none` (default)
+# with <scenario> one of `summer_windy` (default), `summer_calm`, `winter_windy`, `winter_calm`, or `rough_night`, <vegetation> one of `none` (default)
 # or `prescribed`, <days> the number of simulated days (default 5), and <min_windspeed> the lower bound on the wind speed
 # of the PrescribedAtmosphere in m/s (default: the default of PrescribedAtmosphere), and <Ri_c> the critical Richardson
 # number of the `sqrt_cutoff` configuration (default: the default of QuadraticCutoffStableFunction); given values are
@@ -26,20 +26,23 @@
 #   wind speed         u(h)  = ū + Δu sin(2π (h − 10) / 24) (m/s)          minimum at 04:00, maximum at 16:00
 #   precipitation      none
 #
-#   scenario       T̄ (°C)  ΔT (K)  S_max (W/m²)  h_rise  ε     RH    ū (m/s)  Δu (m/s)  initial soil T (°C)
-#   summer_windy    15      6       800           6       0.80  0.6   2.5      1.5       15
-#   summer_calm     15      6       800           6       0.80  0.6   1.0      0.0       15
-#   winter_windy    −8      3       250           9       0.65  0.8   2.5      1.5       −8
-#   winter_calm     −8      3       250           9       0.65  0.8   1.0      0.0       −8
+#   scenario       T̄ (°C)  ΔT (K)  S_max (W/m²)  h_rise  ε     RH    ū (m/s)  Δu (m/s)  initial soil T (°C)  z₀ₘ (m)
+#   summer_windy    15      6       800           6       0.80  0.6   2.5      1.5       15                   0.01
+#   summer_calm     15      6       800           6       0.80  0.6   1.0      0.0       15                   0.01
+#   winter_windy    −8      3       250           9       0.65  0.8   2.5      1.5       −8                   0.01
+#   winter_calm     −8      3       250           9       0.65  0.8   1.0      0.0       −8                   0.01
+#   rough_night    −15      3       0             –       0.65  0.8   1.0      0.0       −15                  1
 #
 # The calm scenarios have a constant wind of 1 m/s. The winter scenarios (clear sky, short days) give strongly stable
 # nights, where the stable branches of the stability functions matter; `winter_windy` differs from `winter_calm` only
-# in the wind (as in `summer_windy`, between 1 and 4 m/s).
+# in the wind (as in `summer_windy`, between 1 and 4 m/s). `rough_night` is a cold, calm, clear (polar) night over a
+# rough, forest-like surface (z₀ₘ = 1 m, an order of magnitude from memory), without shortwave radiation. The roughness
+# length for heat is z₀ₕ = z₀ₘ e⁻² in all scenarios, with no displacement height.
 #
 # Aerodynamics configurations (`PrescribedAtmosphere` defaults otherwise, i.e. a reference height of 10 m):
 #
 #   constant         ConstantAerodynamics, Cₕ = 1.2e−3
-#   prescribed       PrescribedAerodynamicResistance with rₐ = 1 / (Cₕₙ u), the neutral resistance of the default roughness;
+#   prescribed       PrescribedAerodynamicResistance with rₐ = 1 / (Cₕₙ u), the neutral resistance of the scenario roughness;
 #                    should reproduce `neutral`
 #   neutral          BulkRichardsonAerodynamics without stability correction (unstable coefficient b = 0)
 #   sqrt             BulkRichardsonAerodynamics with the defaults (SquareRootUnstableFunction, no stable correction)
@@ -54,8 +57,9 @@
 # All BulkRichardsonAerodynamics configurations use the default floor on the exchange coefficient, Cₕ ≥ 1e−5.
 #
 # Besides the diurnal cycles, the script plots the exchange coefficient Cₕ against the bulk Richardson number Ri
-# (plots/column_<scenario>_<vegetation>_exchange.png): as curves of the configurations at the default roughness, and
-# as the values reached in the runs over the last two days.
+# (plots/column_<scenario>_<vegetation>_exchange.png): as curves of the configurations at the scenario roughness, and
+# as the values reached in the runs over the last two days. Ri is computed as in `compute_bulk_richardson_number`, with
+# the virtual temperatures of the air and of a saturated skin.
 
 using Terrarium
 using CairoMakie
@@ -66,14 +70,13 @@ const NF = Float64
 const σ_SB = 5.670374e-8
 const κ = 0.4
 const z_ref = 10.0
-const z₀ₘ = 0.01
-const z₀ₕ = 0.01 * exp(-2)
 
 scenarios = Dict(
-    "summer_windy" => (T̄ = 15.0, ΔT = 6.0, S_max = 800.0, h_rise = 6.0, ε = 0.8, RH = 0.6, ū = 2.5, Δu = 1.5, T_soil = 15.0),
-    "summer_calm" => (T̄ = 15.0, ΔT = 6.0, S_max = 800.0, h_rise = 6.0, ε = 0.8, RH = 0.6, ū = 1.0, Δu = 0.0, T_soil = 15.0),
-    "winter_windy" => (T̄ = -8.0, ΔT = 3.0, S_max = 250.0, h_rise = 9.0, ε = 0.65, RH = 0.8, ū = 2.5, Δu = 1.5, T_soil = -8.0),
-    "winter_calm" => (T̄ = -8.0, ΔT = 3.0, S_max = 250.0, h_rise = 9.0, ε = 0.65, RH = 0.8, ū = 1.0, Δu = 0.0, T_soil = -8.0),
+    "summer_windy" => (T̄ = 15.0, ΔT = 6.0, S_max = 800.0, h_rise = 6.0, ε = 0.8, RH = 0.6, ū = 2.5, Δu = 1.5, T_soil = 15.0, z₀ₘ = 0.01),
+    "summer_calm" => (T̄ = 15.0, ΔT = 6.0, S_max = 800.0, h_rise = 6.0, ε = 0.8, RH = 0.6, ū = 1.0, Δu = 0.0, T_soil = 15.0, z₀ₘ = 0.01),
+    "winter_windy" => (T̄ = -8.0, ΔT = 3.0, S_max = 250.0, h_rise = 9.0, ε = 0.65, RH = 0.8, ū = 2.5, Δu = 1.5, T_soil = -8.0, z₀ₘ = 0.01),
+    "winter_calm" => (T̄ = -8.0, ΔT = 3.0, S_max = 250.0, h_rise = 9.0, ε = 0.65, RH = 0.8, ū = 1.0, Δu = 0.0, T_soil = -8.0, z₀ₘ = 0.01),
+    "rough_night" => (T̄ = -15.0, ΔT = 3.0, S_max = 0.0, h_rise = 9.0, ε = 0.65, RH = 0.8, ū = 1.0, Δu = 0.0, T_soil = -15.0, z₀ₘ = 1.0),
 )
 scenario_choice = length(ARGS) >= 1 ? ARGS[1] : "summer_windy"
 vegetation_choice = length(ARGS) >= 2 ? ARGS[2] : "none"
@@ -82,6 +85,10 @@ min_windspeed = length(ARGS) >= 4 ? parse(Float64, ARGS[4]) : PrescribedAtmosphe
 critical_richardson_number = length(ARGS) >= 5 ? parse(Float64, ARGS[5]) : QuadraticCutoffStableFunction(NF).critical_richardson_number
 haskey(scenarios, scenario_choice) || error("unknown scenario $scenario_choice; choose one of $(join(keys(scenarios), ", "))")
 const scenario = scenarios[scenario_choice]
+# Roughness lengths of the scenario
+const z₀ₘ = scenario.z₀ₘ
+const z₀ₕ = z₀ₘ * exp(-2)
+const surface_roughness = Terrarium.ConstantSurfaceRoughness(NF; momentum_roughness_length = z₀ₘ, heat_roughness_length = z₀ₕ)
 name = "column_$(scenario_choice)_$(vegetation_choice)" * (length(ARGS) >= 4 ? "_minwind$(ARGS[4])" : "") * (length(ARGS) >= 5 ? "_ric$(ARGS[5])" : "")
 outfile = joinpath(@__DIR__, "outputs", "$name.jld2")
 plotdir = joinpath(@__DIR__, "plots")
@@ -104,8 +111,10 @@ function specific_humidity(T; RH = scenario.RH, p = 101325.0)
 end
 wind_speed(t) = scenario.ū + scenario.Δu * sin(2π * (hour_of_day(t) - 10) / 24)
 
-# Neutral exchange coefficient of the default roughness (see `compute_neutral_exchange_coefficient`)
-const Cₕₙ = κ^2 / (log(max(z_ref, 10z₀ₘ) / z₀ₘ) * log(max(z_ref, 10z₀ₕ) / z₀ₕ))
+# Effective height and neutral exchange coefficient of the scenario roughness without displacement height (see
+# `compute_roughness_lengths` and `compute_neutral_exchange_coefficient`)
+const zₘ = max(z_ref, 10z₀ₘ)
+const Cₕₙ = κ^2 / (log(zₘ / z₀ₘ) * log(max(z_ref, 10z₀ₕ) / z₀ₕ))
 
 grid = ColumnGrid(CPU(), NF, ExponentialSpacing(Δz_max = 1.0, N = 30))
 
@@ -135,13 +144,13 @@ resistance_input = InputSource(forcing_series(t -> 1 / (Cₕₙ * max(wind_speed
 configurations = [
     "constant" => ConstantAerodynamics(NF),
     "prescribed" => PrescribedAerodynamicResistance(NF),
-    "neutral" => BulkRichardsonAerodynamics(NF; stability_function = PiecewiseStabilityFunction(NF; unstable = SquareRootUnstableFunction(NF; unstable_coefficient = 0))),
-    "sqrt" => BulkRichardsonAerodynamics(NF),
-    "linear" => BulkRichardsonAerodynamics(NF; stability_function = PiecewiseStabilityFunction(NF; unstable = LinearUnstableFunction(NF))),
-    "sqrt_cutoff" => BulkRichardsonAerodynamics(NF; stability_function = PiecewiseStabilityFunction(NF; stable = QuadraticCutoffStableFunction(NF; critical_richardson_number))),
-    "sqrt_inv1" => BulkRichardsonAerodynamics(NF; stability_function = PiecewiseStabilityFunction(NF; stable = InverseLinearStableFunction(NF; stable_factor = 1))),
-    "sqrt_inv5" => BulkRichardsonAerodynamics(NF; stability_function = PiecewiseStabilityFunction(NF; stable = InverseLinearStableFunction(NF; stable_factor = 5))),
-    "sqrt_inv20" => BulkRichardsonAerodynamics(NF; stability_function = PiecewiseStabilityFunction(NF; stable = InverseLinearStableFunction(NF; stable_factor = 20))),
+    "neutral" => BulkRichardsonAerodynamics(NF; surface_roughness, stability_function = PiecewiseStabilityFunction(NF; unstable = SquareRootUnstableFunction(NF; unstable_coefficient = 0))),
+    "sqrt" => BulkRichardsonAerodynamics(NF; surface_roughness),
+    "linear" => BulkRichardsonAerodynamics(NF; surface_roughness, stability_function = PiecewiseStabilityFunction(NF; unstable = LinearUnstableFunction(NF))),
+    "sqrt_cutoff" => BulkRichardsonAerodynamics(NF; surface_roughness, stability_function = PiecewiseStabilityFunction(NF; stable = QuadraticCutoffStableFunction(NF; critical_richardson_number))),
+    "sqrt_inv1" => BulkRichardsonAerodynamics(NF; surface_roughness, stability_function = PiecewiseStabilityFunction(NF; stable = InverseLinearStableFunction(NF; stable_factor = 1))),
+    "sqrt_inv5" => BulkRichardsonAerodynamics(NF; surface_roughness, stability_function = PiecewiseStabilityFunction(NF; stable = InverseLinearStableFunction(NF; stable_factor = 5))),
+    "sqrt_inv20" => BulkRichardsonAerodynamics(NF; surface_roughness, stability_function = PiecewiseStabilityFunction(NF; stable = InverseLinearStableFunction(NF; stable_factor = 20))),
 ]
 
 initializers = (
@@ -151,7 +160,7 @@ initializers = (
 
 g(x) = only(interior(x))
 
-recorded = (:sensible_heat_flux, :latent_heat_flux, :skin_temperature, :surface_net_radiation, :ground_heat_flux, :air_temperature, :windspeed)
+recorded = (:sensible_heat_flux, :latent_heat_flux, :skin_temperature, :surface_net_radiation, :ground_heat_flux, :air_temperature, :windspeed, :specific_humidity)
 
 function run_configuration(aerodynamics)
     soil = SoilEnergyWaterCarbon(NF; hydrology = SoilHydrology(NF, RichardsEq()))
@@ -187,20 +196,28 @@ end
 jldsave(outfile; scenario_choice, vegetation_choice, ndays, Cₕₙ, results = Dict(k => (hours = v.hours, series = Dict(string(n) => s for (n, s) in v.series)) for (k, v) in results))
 @info "Saved $outfile"
 
-# Bulk Richardson number at the reference height from the recorded air and skin temperatures and wind speed
+# Bulk Richardson number as in `compute_bulk_richardson_number` from the recorded air and skin temperatures, specific
+# humidity, and wind speed: g zₘ (θ_va − θ_vs) / (θ_va V²) with the virtual temperatures of the air and of a saturated
+# skin, θ_v = T (1 + ε q), ε = R_v/R_d − 1
+const thermodynamics = PhysicalConstants(NF).thermodynamics
+const ε_virtual = thermodynamics.gas_constant_water_vapor / thermodynamics.gas_constant_dry_air - 1
 function richardson_number(series)
     Tₐ = series[:air_temperature]
     Tₛ = series[:skin_temperature]
+    qₐ = series[:specific_humidity]
+    qₛ = qₐ .+ Terrarium.specific_humidity_difference.(Ref(thermodynamics), 101325.0, qₐ, Tₛ)
+    θ_va = (Tₐ .+ 273.15) .* (1 .+ ε_virtual .* qₐ)
+    θ_vs = (Tₛ .+ 273.15) .* (1 .+ ε_virtual .* qₛ)
     V = max.(series[:windspeed], min_windspeed)
-    return 9.80665 * z_ref .* (Tₐ .- Tₛ) ./ ((Tₐ .+ 273.15) .* V .^ 2)
+    return 9.80665 * zₘ .* (θ_va .- θ_vs) ./ (θ_va .* V .^ 2)
 end
 
-# Exchange coefficient Cₕ of a configuration at the bulk Richardson number Ri for the default roughness (see
+# Exchange coefficient Cₕ of a configuration at the bulk Richardson number Ri for the scenario roughness (see
 # `drag_coefficient`); the prescribed resistance 1 / (Cₕₙ u) corresponds to Cₕₙ for wind speeds above the floor
 exchange_coefficient(aero::ConstantAerodynamics, Ri) = aero.Cₕ
 exchange_coefficient(::PrescribedAerodynamicResistance, Ri) = Cₕₙ
 function exchange_coefficient(aero::BulkRichardsonAerodynamics, Ri)
-    F = Terrarium.stability_factor(aero.stability_function, Ri, Cₕₙ, z_ref, z₀ₘ, κ)
+    F = Terrarium.stability_factor(aero.stability_function, Ri, Cₕₙ, zₘ, z₀ₘ, κ)
     return max(aero.minimum_exchange_coefficient, Cₕₙ * F)
 end
 

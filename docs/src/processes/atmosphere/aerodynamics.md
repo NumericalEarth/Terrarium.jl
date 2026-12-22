@@ -102,12 +102,12 @@ PiecewiseStabilityFunction
 
 ```math
 \begin{equation}
-F_u^{\text{sqrt}} = 1 + b \sqrt{-C_{hn} Ri}, \qquad F_u^{\text{lin}} = 1 - f_u Ri, \qquad
+F_u^{\text{sqrt}} = 1 + b \left(\sqrt{-C_{hn} Ri + \epsilon^2} - \epsilon\right), \qquad F_u^{\text{lin}} = 1 - f_u Ri, \qquad
 F_u^{\text{Louis}} = 1 - \frac{3 b\, Ri}{1 + C \sqrt{-Ri}} \qquad (Ri < 0)
 \end{equation}
 ```
 
-with $C = 3 b c\, \kappa^2 \sqrt{1 + z_{\text{ref}}/z_{0m}} / [\ln(1 + z_{\text{ref}}/z_{0m})]^2$ for the Louis et al. (1982) form ([louisShortHistoryPBL1982](@cite), as stated in [beljaarsParametrizationPlanetaryBoundary1992](@cite), Eq. 111). The square-root and Louis forms have a free-convection limit: for large $|Ri|$, $F_u \propto 1/V_a$, so the exchange $C_h V_a$ does not depend on the wind speed. The linear form has none: $C_h V_a \propto 1/V_a$ grows without bound at low wind speeds.
+with the regularization $\epsilon$ of the square-root form (default $10^{-4}$) and $C = 3 b c\, \kappa^2 \sqrt{1 + z_{\text{ref}}/z_{0m}} / [\ln(1 + z_{\text{ref}}/z_{0m})]^2$ for the Louis et al. (1982) form ([louisShortHistoryPBL1982](@cite), as stated in [beljaarsParametrizationPlanetaryBoundary1992](@cite), Eq. 111). The square-root and Louis forms have a free-convection limit: for large $|Ri|$, $F_u \propto 1/V_a$, so the exchange $C_h V_a$ does not depend on the wind speed. The linear form has none: $C_h V_a \propto 1/V_a$ grows without bound at low wind speeds. Without regularization ($\epsilon = 0$, PALADYN Eq. 28), the square-root form has an infinite slope at $Ri = 0$, which carries over to the latent heat flux and $r_a$ near neutral stratification and slows the skin temperature solve; with $\epsilon > 0$ the slope at $Ri = 0$ is $b C_{hn}/(2\epsilon)$, and with the default $F_u$ is at most about 0.2 % smaller than without regularization (for $b = 24.5$ and $C_{hn} = 2.6 \times 10^{-3}$).
 
 ```@docs; canonical = false
 SquareRootUnstableFunction

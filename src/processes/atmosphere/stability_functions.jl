@@ -18,12 +18,17 @@ abstract type AbstractStableFunction{NF} end
 Unstable branch of a [`PiecewiseStabilityFunction`](@ref) with the square-root form
 
 ```math
-F_u = 1 + b \\sqrt{-C_{hn} Ri}
+F_u = 1 + b \\left(\\sqrt{-C_{hn} Ri + \\epsilon^2} - \\epsilon\\right)
 ```
 
-for the bulk Richardson number `Ri < 0` and the neutral exchange coefficient `Cₕₙ`. This is Eq. (28) of
-PALADYN ([willeitPALADYNV10Comprehensive2016](@cite)), which can be traced to the BATS technical documentation
-Eq. 33a ([dickinsonBiosphereatmosphereTransferScheme1986](@cite)).
+for the bulk Richardson number `Ri < 0` and the neutral exchange coefficient `Cₕₙ`. Without the regularization `ε`,
+this is Eq. (28) of PALADYN ([willeitPALADYNV10Comprehensive2016](@cite)), which can be traced to the BATS technical
+documentation Eq. 33a ([dickinsonBiosphereatmosphereTransferScheme1986](@cite)). The regularization removes the
+infinite slope of the square root at `Ri = 0`, which otherwise carries over to the latent heat flux and the aerodynamic
+resistance near neutral stratification and slows the skin temperature solve; the slope at `Ri = 0` is `b Cₕₙ / (2ε)`.
+With the default `ε = 10⁻⁴`, `Fᵤ` is at most about 0.2 % smaller than without regularization for `b = 24.5` and
+`Cₕₙ = 2.6 × 10⁻³`, and the free-convection limit is kept. `ε` is numerical, not a calibration parameter, and must be
+positive.
 
 `Ri` is proportional to the reference height of the atmosphere (see [`compute_bulk_richardson_number`](@ref)),
 the height of the forcing. The default `b = 24.5` is the value of Eq. (28) as published; it is an empirical
@@ -40,9 +45,15 @@ $FIELDS
 @parameterized @kwdef struct SquareRootUnstableFunction{NF} <: AbstractUnstableFunction{NF}
     "Coefficient of the unstable enhancement (dimensionless)"
     @param unstable_coefficient::NF = 24.5 (bounds = Nonnegative,)
+
+    "Regularization of the square root at Ri = 0 (dimensionless)"
+    regularization::NF = 1.0e-4
 end
 
-SquareRootUnstableFunction(::Type{NF}; kwargs...) where {NF} = SquareRootUnstableFunction{NF}(; kwargs...)
+function SquareRootUnstableFunction(::Type{NF}; regularization = NF(1.0e-4), kwargs...) where {NF}
+    regularization > 0 || throw(ArgumentError("regularization must be positive, got $regularization"))
+    return SquareRootUnstableFunction{NF}(; regularization = NF(regularization), kwargs...)
+end
 
 """
     $TYPEDEF
@@ -84,15 +95,15 @@ LinearUnstableFunction(::Type{NF}; kwargs...) where {NF} = LinearUnstableFunctio
 
 Unstable stability factor `Fᵤ ≥ 1` for `x = min(Ri, 0)`, the unstable part of the bulk Richardson number,
 the neutral exchange coefficient `Cₕₙ`, the reference height `z` (m), the roughness length for momentum `z₀ₘ`
-(m), and the von Kármán constant `κ`; only the [`LouisUnstableFunction`](@ref) uses the last three. The square
-roots are guarded so that their derivatives are finite at `x = 0` (otherwise `∞ ⋅ 0` gives NaN adjoints).
+(m), and the von Kármán constant `κ`; only the [`LouisUnstableFunction`](@ref) uses the last three. The square root
+of [`SquareRootUnstableFunction`](@ref) is regularized and that of [`LouisUnstableFunction`](@ref) guarded, so that
+their derivatives are finite at `x = 0` (otherwise `∞ ⋅ 0` gives NaN adjoints).
 """
 @inline function unstable_factor(unstable::SquareRootUnstableFunction, x, Cₕₙ, args...)
     b = unstable.unstable_coefficient
-    arg = -Cₕₙ * x
-    is_unstable = arg > zero(arg)
-    safe_arg = ifelse(is_unstable, arg, one(arg))
-    root = ifelse(is_unstable, sqrt(safe_arg), zero(arg))
+    ε = unstable.regularization
+    arg = max(-Cₕₙ * x, zero(x))
+    root = sqrt(arg + ε^2) - ε
     Fᵤ = 1 + b * root
     return Fᵤ
 end

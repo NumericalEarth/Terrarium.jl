@@ -193,7 +193,21 @@ end
     end
 
     @testset "example values" begin
-        @test Terrarium.unstable_factor(sqrt_unstable, -1.0, Cₕₙ) ≈ 1 + 24.5 * sqrt(Cₕₙ) atol = 1.0e-12
+        # regularized square root, Fᵤ = 1 + b (√(Cₕₙ |Ri| + ε²) - ε)
+        ε = sqrt_unstable.regularization
+        @test ε == 1.0e-4
+        @test Terrarium.unstable_factor(sqrt_unstable, -1.0, Cₕₙ) ≈ 1 + 24.5 * (sqrt(Cₕₙ + ε^2) - ε) atol = 1.0e-12
+        # at most about 0.2 % below the unregularized form of PALADYN Eq. (28)
+        for Ri in (-1.0e-3, -1.0e-2, -1.0e-1, -1.0)
+            F_reg = Terrarium.unstable_factor(sqrt_unstable, Ri, Cₕₙ)
+            F_paladyn = 1 + 24.5 * sqrt(-Cₕₙ * Ri)
+            @test F_paladyn * (1 - 3.0e-3) < F_reg < F_paladyn
+        end
+        # finite slope b Cₕₙ / (2ε) at Ri = 0 (one-sided finite difference)
+        h = 1.0e-12
+        slope = (Terrarium.unstable_factor(sqrt_unstable, -h, Cₕₙ) - 1) / h
+        @test slope ≈ 24.5 * Cₕₙ / (2ε) rtol = 1.0e-3
+        @test_throws ArgumentError SquareRootUnstableFunction(Float64; regularization = 0.0)
         @test Terrarium.unstable_factor(sqrt_unstable, -1.0, Cₕₙ) ≈ 2.3 atol = 0.1
         @test Terrarium.unstable_factor(lin_unstable, -1.0, Cₕₙ) ≈ 21
         @test Terrarium.unstable_factor(sqrt_unstable, -10.0, Cₕₙ) ≈ 5.2 atol = 0.1
