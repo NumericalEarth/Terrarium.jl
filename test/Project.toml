@@ -19,5 +19,4 @@ Thermodynamics = "b60c26fb-14c3-4610-9d3e-2d17fe7ff00c"
 Unitful = "1986cc42-f94f-5a68-af5c-568840ba703d"
 
 [sources]
-Oceananigans = {url = "https://github.com/CliMA/Oceananigans.jl", rev = "main"}
 Terrarium = {path = ".."}
