@@ -22,8 +22,8 @@ F_u = 1 + b \\sqrt{-C_{hn} Ri}
 ```
 
 for the bulk Richardson number `Ri < 0` and the neutral exchange coefficient `Cₕₙ`. This is Eq. (28) of
-PALADYN ([willeitPALADYNV10Comprehensive2016](@cite)), which the paper attributes to BATS (Dickinson et al.,
-1986, not in the bibliography).
+PALADYN ([willeitPALADYNV10Comprehensive2016](@cite)), which the paper attributes to BATS
+([dickinsonBiosphereatmosphereTransferScheme1986](@cite)).
 
 `Ri` is proportional to the reference height of the atmosphere (see [`compute_bulk_richardson_number`](@ref)),
 the height of the forcing. The default `b = 24.5` is the value of Eq. (28) as published; it is an empirical
@@ -35,7 +35,7 @@ $FIELDS
 
 # References
 * [willeitPALADYNV10Comprehensive2016](@cite) Willeit and Ganopolski, Geoscientific Model Development (2016)
-* Dickinson et al., NCAR Technical Note NCAR/TN-275+STR (1986), Biosphere-Atmosphere Transfer Scheme (BATS) for the NCAR Community Climate Model
+* [dickinsonBiosphereatmosphereTransferScheme1986](@cite) Dickinson et al., NCAR Technical Note NCAR/TN-275-+STR (1986)
 """
 @parameterized @kwdef struct SquareRootUnstableFunction{NF} <: AbstractUnstableFunction{NF}
     "Coefficient of the unstable enhancement (dimensionless)"
@@ -182,21 +182,22 @@ F_s = \\frac{1}{1 + f_s Ri}
 
 for the bulk Richardson number `Ri ≥ 0`. This is the stable branch of the code of CLIMBER-X
 ([willeitEarthSystemModel2022](@cite); `surface_par_lnd.f90` of `climber-x` commit `8914c70`) with a nonzero
-`f_s`, which CLIMBER-X sets to zero. No published value is established for the definition of `Ri` used here, which
-is proportional to the reference height. The default `f_s = 1` is not taken from a publication: it was chosen as a
-moderate stable reduction after comparing `f_s` = 1, 5, and 20 in idealized single-column diagnostics at the default
-reference height of 10 m. Like the other parameters of the stability functions, `f_s` is empirical and needs to be
-calibrated for the forcing reference height used.
+`f_s`, which CLIMBER-X sets to zero: with its daily time step, CLIMBER-X does not resolve the diurnal cycle and the
+day-night variation of stability, and with daily mean variables `f_s` around zero was found by the authors empirically to work best.
+That value therefore does not carry over to a model that resolves the diurnal cycle. No published value is established for the definition
+of `Ri` used here, which is proportional to the reference height. The default `f_s = 11.5` is taken from BATS [dickinsonBiosphereatmosphereTransferScheme1986](@cite).
+Like the other parameters of the stability functions, `f_s` is empirical and needs to be calibrated to match the forcing reference height.
 
 Properties:
 $FIELDS
 
 # References
 * [willeitEarthSystemModel2022](@cite) Willeit et al., Geoscientific Model Development (2022)
+* [dickinsonBiosphereatmosphereTransferScheme1986](@cite) Dickinson et al., NCAR Technical Note NCAR/TN-275-+STR (1986)
 """
 @parameterized @kwdef struct InverseLinearStableFunction{NF} <: AbstractStableFunction{NF}
     "Factor of the stable reduction (dimensionless)"
-    @param stable_factor::NF = 1 (bounds = Positive,)
+    @param stable_factor::NF = 11.5 (bounds = Positive,)
 end
 
 InverseLinearStableFunction(::Type{NF}; kwargs...) where {NF} = InverseLinearStableFunction{NF}(; kwargs...)

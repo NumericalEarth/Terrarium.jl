@@ -1,6 +1,6 @@
 # Prescribed and stability-dependent aerodynamic resistance following PALADYN
 
-> Status: **in progress**. Phase 1 and Revisions 1–10 committed (Revision 9: blended ground humidity difference of `PALADYNCanopyEvapotranspiration`; Revision 10: quadratic-cutoff convergence cases marked broken); the non-convergence of the skin temperature solve with the quadratic cutoff is open (see Future work).
+> Status: **in progress**. Phase 1 and Revisions 1–11 implemented (latest: Revision 9, blended ground humidity difference of `PALADYNCanopyEvapotranspiration`; Revision 10, quadratic-cutoff convergence cases marked broken; Revision 11, review comments on CLIMBER-X `f_s` and a guard on prescribed roughness lengths); the non-convergence of the skin temperature solve with the quadratic cutoff is open (see Future work).
 
 Date of initial draft: 2026-12-14
 
@@ -598,7 +598,7 @@ None at this time.
 - `PiecewiseStabilityFunction` holds the two branches, `unstable::AbstractUnstableFunction` (default `SquareRootUnstableFunction(NF)`) and `stable::AbstractStableFunction` (default `NoStableCorrection(NF)`); the branch types keep their names, forms, parameters, and defaults.
 - New abstract type `AbstractStabilityFunction` (not exported), so that a scheme whose two sides are not independent can be added later as another subtype; new exported type `PiecewiseStabilityFunction`.
 - New kernel function `stability_factor(stability_function, Ri, C_hn)` combines `unstable_factor` and `stable_factor`.
-- Code changes for this revision (to the uncommitted Phase 1 implementation): `src/processes/atmosphere/abstract_types.jl`, `src/processes/atmosphere/aerodynamics.jl`, the exports in `src/processes/processes.jl`, `test/atmosphere/aerodynamics.jl`, `test/surface/skin_temperature.jl`, `test/differentiability/aerodynamics_diff.jl`, and `docs/src/processes/atmosphere/aerodynamics.md`.
+- Code changes for this revision (to the Phase 1 implementation): `src/processes/atmosphere/abstract_types.jl`, `src/processes/atmosphere/aerodynamics.jl`, the exports in `src/processes/processes.jl`, `test/atmosphere/aerodynamics.jl`, `test/surface/skin_temperature.jl`, `test/differentiability/aerodynamics_diff.jl`, and `docs/src/processes/atmosphere/aerodynamics.md`.
 
 ### Revision 2 (2026-12-15, Claude Opus 5.5)
 
@@ -799,7 +799,7 @@ Before this revision, the stress test was rerun in a scratch script (not committ
 - Each case uses the pass criteria of `test_skin_temperature_solve!` (finite skin temperature in (−100, 100) °C, temperature residual and ground heat flux residual below 1e-5, snow tile at or below 0 °C).
 - Result: with the defaults, the no-correction and inverse-linear branches pass all cases; the quadratic cutoff fails 29 of 10005 tests in 13 configurations (9 polar-night cases at 3 m s⁻¹ and the seeds −77, −87, −92, and −97 °C of the seed sweep).
   A scan of the snow-tile residual (scratch, not committed) shows one root per failing configuration in −110 to 0 °C but a non-monotonic residual: under the cutoff, `H` at fixed wind peaks at `Ri = Ri_c/3` and decreases beyond, and the default Newton solver (10 iterations, no bracketing) stalls at a local extremum of the residual or moves away from the root.
-  The failing testset is committed as is; a fix (bracketing or a monotonic stable branch) is not part of this revision.
+  The failing testset is kept as is; a fix (bracketing or a monotonic stable branch) is not part of this revision.
 
 ### Revision 9 (2026-12-17, Claude Opus 5.5, from the OnlineDownscaling project)
 
@@ -909,3 +909,19 @@ The configuration above was rebuilt from Terrarium alone (scratch scripts, not c
   The other stable functions are tested as before.
 - The convergence issue is documented in a warning in the docstring of `QuadraticCutoffStableFunction` and in the warning of the stable functions on `docs/src/processes/atmosphere/aerodynamics.md`, and recorded under Known limitations and Future work.
 - Verification: `test/surface/skin_temperature.jl` passes with 2 broken tests (Julia 1.10, TestEnv).
+
+### Revision 11 (2026-12-22, Claude Opus 5.5)
+
+> Add the comment (without citation) for 1, and apply the fix for 5
+
+The prompt refers to two review comments on PR #347 (at `895833bcc`): a comment on the plan that CLIMBER-X, with its daily time step, does not resolve the diurnal cycle and the day-night variation of stability, so that with daily mean variables $f_s$ around 0 was found empirically to work best (1); and a suggestion to guard roughness lengths against zero, as SpeedyWeather does with `z₀ = ifelse(z₀ > 0, z₀, 1e-5)`, since a zero gives NaN in the reverse-mode AD pass (5).
+
+- The docstring of `InverseLinearStableFunction` gives this reason for CLIMBER-X's $f_s = 0$ and states that the value does not carry over to a model that resolves the diurnal cycle; no citation is given.
+- `PrescribedSurfaceRoughness` gets a parameter `minimum_roughness_length` (default 10⁻⁵ m, SpeedyWeather's value in the suggestion; bounds positive), and `momentum_roughness_length` and `heat_roughness_length` return it in place of input values that are not positive, with `ifelse`.
+  Without the guard, a zero input gave $\ln(z/0) = \infty$ and $C_{hn} = 0$ in `compute_neutral_exchange_coefficient`, and $\zeta = 1 + z/z_{0m} = \infty$ and $C = \infty/\infty$ (NaN) in `LouisUnstableFunction`.
+  `ConstantSurfaceRoughness` already requires positive roughness lengths through its parameter bounds and is unchanged.
+  The constructor of `PrescribedSurfaceRoughness` now takes keyword arguments; `PrescribedSurfaceRoughness(NF)` is unchanged.
+- Docs: `docs/src/processes/surface_energy/surface_roughness.md` states the replacement.
+- Tests: `test/surface/surface_roughness.jl` checks the default, the replacement of a zero and a negative input, and the resulting $C_{hn}$.
+- Verification: `test/surface/surface_roughness.jl` and `test/atmosphere/aerodynamics.jl` pass (304 tests, Julia 1.10, TestEnv).
+  Not run: the full suite, the Enzyme tests (`test/differentiability/aerodynamics_diff.jl` uses `PrescribedSurfaceRoughness` with positive inputs and was not changed), and the docs build.
