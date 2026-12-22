@@ -39,14 +39,9 @@ end
 """
     $TYPEDEF
 
-Aerodynamics scheme in which the aerodynamic resistance `rₐ` (s/m) is an input field, e.g. set by a coupler
-from the surface-layer scheme of an atmosphere model, or read from data. The resistance is the same for all
-surface tiles and independent of the skin temperature. There is no lower bound on the input: a zero resistance
-gives infinite fluxes, so every land point must be filled.
-
-The input `aerodynamic_resistance` defaults to the resistance of [`ConstantAerodynamics`](@ref) with its
-default drag coefficient at the default `windspeed` input of 0.1 m/s, so that both schemes give the same
-fluxes with default inputs. This is a consistency choice and not a physically motivated value.
+Aerodynamics with the aerodynamic resistance `rₐ` (s/m) as an input field, e.g. set by a coupler. It is the same
+for all surface tiles, does not depend on the skin temperature, and is not bounded below. Its default matches
+[`ConstantAerodynamics`](@ref) at the default wind speed of 0.1 m/s.
 """
 struct PrescribedAerodynamicResistance{NF} <: AbstractAerodynamics{NF} end
 
@@ -94,28 +89,18 @@ end
 """
     $TYPEDEF
 
-Aerodynamics scheme that computes the heat exchange coefficient from a log-law neutral exchange coefficient
-`Cₕₙ` and a stability correction based on the bulk Richardson number `Ri` between the reference height and the
-skin of the surface,
+Aerodynamics with a heat exchange coefficient from a log-law neutral coefficient `Cₕₙ` and a stability factor `F` of
+the bulk Richardson number `Ri` (see [`compute_bulk_richardson_number`](@ref)),
 
 ```math
-Ri = \\frac{g z_m (\\theta_{va} - \\theta_{vs})}{\\theta_{va} V_a^2}, \\qquad
-C_h = \\max(C_{h,\\min}, C_{hn} F(Ri)), \\qquad
-r_a = \\frac{1}{C_h V_a}
+C_h = \\max(C_{h,\\min}, C_{hn} F(Ri)), \\qquad r_a = \\frac{1}{C_h V_a},
 ```
 
-with the gravitational acceleration `g`, the effective height `zₘ` above the displacement height (see
-[`compute_roughness_lengths`](@ref)), the virtual potential temperatures of the air and the skin `θ_va` and `θ_vs`
-(see [`compute_bulk_richardson_number`](@ref)), and the wind speed `Vₐ`. The
-neutral coefficient comes from the `surface_roughness` (see [`compute_neutral_exchange_coefficient`](@ref)) and
-the stability factor `F` from the `stability_function` (see [`PiecewiseStabilityFunction`](@ref)). With the defaults,
-the scheme follows PALADYN ([willeitPALADYNV10Comprehensive2016](@cite)) and CLIMBER-X ([willeitEarthSystemModel2022](@cite)):
-the unstable function is Eq. (28) of PALADYN and there is no stable correction. The reference height is that of the atmosphere
-in both `Ri` and `Cₕₙ` (note that CLIMBER-X uses 100 m in `Ri` and 50 m in `Cₕₙ`), less the displacement height of
-the `surface_roughness`; PALADYN and CLIMBER-X use dry temperatures in `Ri`. The exchange coefficient is
-bounded below by the `minimum_exchange_coefficient` `Cₕ,min` (default `1e-5`, the `drag_min` of SpeedyWeather.jl's
-`BulkRichardsonDrag`), which keeps the aerodynamic resistance finite when the stability factor vanishes, e.g. with
-[`QuadraticCutoffStableFunction`](@ref) beyond its critical Richardson number.
+with `Cₕₙ` from the `surface_roughness` (see [`compute_neutral_exchange_coefficient`](@ref)) and `F` from the
+`stability_function` (see [`PiecewiseStabilityFunction`](@ref)). The defaults follow PALADYN
+([willeitPALADYNV10Comprehensive2016](@cite), Eq. 28) and CLIMBER-X ([willeitEarthSystemModel2022](@cite)), except that
+`Ri` and `Cₕₙ` use the reference height of the atmosphere less the displacement height, and `Ri` uses virtual
+temperatures. The `minimum_exchange_coefficient` (SpeedyWeather.jl's `drag_min`) keeps `rₐ` finite where `F` vanishes.
 
 Properties:
 $FIELDS
