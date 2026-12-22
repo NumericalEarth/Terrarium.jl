@@ -81,7 +81,7 @@ end
 function PrescribedAtmosphere(
         ::Type{NF};
         altitude::NF = NF(10), # Default to 10 m
-        min_windspeed::NF = NF(0.01), # Default to 0.01 m/s
+        min_windspeed::NF = NF(0.1), # Default to 0.1 m/s
         precip::AbstractPrecipitation = RainSnow(),
         radiation::AbstractIncomingRadiation = LongShortWaveRadiation(),
         humidity::AbstractHumidity = SpecificHumidity(),
@@ -113,23 +113,23 @@ variables(atmos::PrescribedAtmosphere{NF}) where {NF} = (
 @inline compute_tendencies!(state, grid, atmos::PrescribedAtmosphere) = nothing
 
 """
-    aerodynamic_resistance(i, j, grid, fields, atmos::PrescribedAtmosphere)
+    $TYPEDSIGNATURES
 
-Compute the aerodynamic resistance (inverse conductance) at grid cell `i, j`.
+Reference height (m) above the surface at which the atmospheric forcings are assumed to apply, i.e. the
+`altitude` of the `atmos`.
 """
-@propagate_inbounds aerodynamic_resistance(i, j, grid, fields, atmos::PrescribedAtmosphere) =
-    aerodynamic_resistance(i, j, grid, fields, atmos, atmos.aerodynamics)
+@inline reference_height(atmos::PrescribedAtmosphere) = atmos.altitude
 
-@propagate_inbounds function aerodynamic_resistance(i, j, grid, fields, atmos::PrescribedAtmosphere, aerodynamics::AbstractAerodynamics)
-    let C = drag_coefficient(i, j, grid, fields, aerodynamics)
-        Vₐ = windspeed(i, j, grid, fields, atmos)
-        rₐ = 1 / (C * Vₐ)
-        return rₐ
-    end
+"""
+    aerodynamic_resistance(i, j, grid, fields, constants::PhysicalConstants, atmos::PrescribedAtmosphere)
+
+Compute the aerodynamic resistance (inverse conductance) at grid cell `i, j` for the aerodynamics
+scheme of the `atmos` (see [`compute_aerodynamic_resistance`](@ref)).
+"""
+@propagate_inbounds function aerodynamic_resistance(i, j, grid, fields, constants::PhysicalConstants, atmos::PrescribedAtmosphere)
+    rₐ = compute_aerodynamic_resistance(i, j, grid, fields, atmos.aerodynamics, constants, atmos)
+    return rₐ
 end
-
-@propagate_inbounds aerodynamic_resistance(i, j, grid, fields, atmos::PrescribedAtmosphere, ::PrescribedAerodynamicResistance) =
-    fields.aerodynamic_resistance[i, j]
 
 """
     air_temperature(i, j, grid, fields, ::PrescribedAtmosphere)
@@ -173,7 +173,7 @@ Represents a windspeed as direct input/forcing variable.
 struct Windspeed <: AbstractWind end
 
 variables(::Windspeed) = (
-    input(:windspeed, Atmosphere(XY()), default = 0.1, units = u"m/s", desc = "Wind speed in m/s"),
+    input(:windspeed, Atmosphere(XY()), default = 1.0, units = u"m/s", desc = "Wind speed in m/s"),
 )
 
 """
@@ -191,8 +191,8 @@ Represents a windspeed given as `u` (east-west) and `v` (south-north) velocity c
 struct WindVelocity <: AbstractWind end
 
 variables(::WindVelocity) = (
-    input(:wind_u, Atmosphere(XY()), default = 0.1, units = u"m/s", desc = "Wind velocity u-component in m/s"),
-    input(:wind_v, Atmosphere(XY()), default = 0.1, units = u"m/s", desc = "Wind velocity v-component in m/s"),
+    input(:wind_u, Atmosphere(XY()), default = 1.0, units = u"m/s", desc = "Wind velocity u-component in m/s"),
+    input(:wind_v, Atmosphere(XY()), default = 1.0, units = u"m/s", desc = "Wind velocity v-component in m/s"),
 )
 
 @propagate_inbounds windspeed(i, j, grid, fields, atmos::AbstractAtmosphere{NF, PR, IR, HD, WindVelocity}) where {NF, PR, IR, HD} = max(sqrt(fields.wind_u[i, j]^2 + fields.wind_v[i, j]^2), minimum_windspeed(atmos))

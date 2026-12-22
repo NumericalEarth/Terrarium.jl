@@ -35,14 +35,24 @@ end
 """
     $TYPEDSIGNATURES
 
-Variables of the surface hydrology coupled to an optional `snow` component: those of its sub-processes,
-with the evapotranspiration variables declared together with the snow (see the two-argument `variables` of
-[`AbstractEvapotranspiration`](@ref)).
+Variables of the surface `hydrology` on the surface `tile`: those of its evapotranspiration scheme on the
+tile (see the methods of [`variables`](@ref) with a surface tile for an
+[`AbstractEvapotranspiration`](@ref)), since canopy interception and surface runoff are not tiled.
 """
-variables(hydrology::SurfaceHydrology, snow::Optional{AbstractSnow}) = tuplejoin(
-    variables(hydrology.canopy_interception),
-    variables(hydrology.evapotranspiration, snow),
-    variables(hydrology.surface_runoff),
+variables(tile::AbstractSurfaceTile, hydrology::SurfaceHydrology) = variables(tile, hydrology.evapotranspiration)
+
+"""
+    $TYPEDSIGNATURES
+
+Variables of the surface `hydrology` coupled to a `snow` component, which splits each grid cell into a
+snow-free and a snow-covered surface tile: the root variables of `hydrology`, followed by the namespaces
+`snow_free` and `snow` holding the variables of its evapotranspiration on each tile. Without snow
+(`nothing`), these are just the root variables of `hydrology`.
+"""
+variables(hydrology::SurfaceHydrology, ::AbstractSnow) = (
+    variables(hydrology)...,
+    namespace(nameof(SnowFree()), variables(SnowFree(), hydrology)),
+    namespace(nameof(SnowCovered()), variables(SnowCovered(), hydrology)),
 )
 
 """
@@ -50,7 +60,7 @@ variables(hydrology::SurfaceHydrology, snow::Optional{AbstractSnow}) = tuplejoin
 
 Compute the auxiliary variables of the surface hydrology. With a `snow` component, the evapotranspiration is
 launched per surface tile (see the methods of the evapotranspiration `compute_auxiliary!` taking a surface
-tile marker): the snow-free tile stores its conductances at the root and its fluxes in the `snow_free`
+tile marker): the snow-free tile stores the ground evaporation resistance factor at the root and its fluxes in the `snow_free`
 namespace, per unit snow-free area and at the snow-free skin temperature, and the snow-covered tile stores
 its sublimation in the `snow` namespace, per unit snow-covered area and at the snow-covered skin temperature. The grid-cell means
 read by the soil, canopy, and snow processes are formed afterwards by the surface energy balance (see

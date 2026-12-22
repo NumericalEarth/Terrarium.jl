@@ -1,3 +1,12 @@
+# Surface roughness
+
+"""
+Base type for surface roughness parameterizations, i.e. schemes that provide the aerodynamic roughness
+lengths of the land surface for momentum and heat. Used by aerodynamics schemes that compute the neutral
+exchange coefficient from the roughness (see [`BulkRichardsonAerodynamics`](@ref)).
+"""
+abstract type AbstractSurfaceRoughness{NF} end
+
 # Surface energy processes
 
 """
@@ -171,9 +180,9 @@ abstract type AbstractSurfaceHydrology{NF} <: AbstractCoupledProcesses{NF} end
 # Surface tile markers
 
 """
-Base type for the snow tile markers. With a snow component, each grid cell is split into a snow-free and
-a snow-covered surface tile; this is currently the only level of surface tiling, so the markers split by
-snow cover alone. A tile marker passed right after `fields` selects the per-tile method of a
+Base type for the surface tile markers. With a snow component, each grid cell is split into a snow-free and
+a snow-covered surface tile; this is currently the only level of surface tiling, so the only markers are the
+snow tile markers [`SnowFree`](@ref) and [`SnowCovered`](@ref). A tile marker passed right after `fields` selects the per-tile method of a
 surface kernel function (e.g. [`compute_skin_temperature`](@ref), [`compute_latent_heat_flux`](@ref), or
 [`compute_albedo`](@ref)), whereas the method without a tile marker computes the grid-cell value. The
 marker also names the variable namespace that holds the tile's state, returned by `nameof(tile)`.
@@ -182,7 +191,7 @@ marker also names the variable namespace that holds the tile's state, returned b
     The snow tile markers are a stopgap until full surface tiling (e.g. by land cover, with the snow split
     applied within each cover tile) is implemented, at which point they are expected to be replaced.
 """
-abstract type AbstractSnowTile end
+abstract type AbstractSurfaceTile end
 
 """
     $TYPEDEF
@@ -190,7 +199,7 @@ abstract type AbstractSnowTile end
 Marker for the snow-free surface tile, i.e. the snow-free fraction `1 − f_snow` of a grid cell, or the
 whole grid cell without snow. Its variables live in the namespace `snow_free`.
 """
-struct SnowFree <: AbstractSnowTile end
+struct SnowFree <: AbstractSurfaceTile end
 
 """
     $TYPEDEF
@@ -198,7 +207,7 @@ struct SnowFree <: AbstractSnowTile end
 Marker for the snow-covered surface tile, i.e. the snow-covered fraction `f_snow` of a grid cell. Its
 variables live in the namespace `snow`.
 """
-struct SnowCovered <: AbstractSnowTile end
+struct SnowCovered <: AbstractSurfaceTile end
 
 """
     $TYPEDSIGNATURES
@@ -213,6 +222,19 @@ Base.nameof(::SnowFree) = :snow_free
 Return the name of the variable namespace that holds the state of the snow-covered surface tile.
 """
 Base.nameof(::SnowCovered) = :snow
+
+"""
+    $TYPEDSIGNATURES
+
+Variables of `process` that live in the namespace `nameof(tile)` of the surface `tile`, i.e. the values per
+unit area of the tile. The variables at the root of the state are those of `variables(process)`: the
+variables shared by all tiles and the grid-cell values of the tiled quantities, which hold the area-weighted
+means over the tiles with tiling (an untiled configuration corresponds to a single tile covering the grid
+cell). By default, a tile holds the auxiliary variables of `process`, while its input and prognostic
+variables stay at the root. Processes define methods where a tile differs from this default, e.g. for
+auxiliary variables that do not differ between tiles, or for variables that exist on one tile only.
+"""
+variables(::AbstractSurfaceTile, process) = auxiliary_variables(variables(process))
 
 include("canopy_interception/abstract_types.jl")
 

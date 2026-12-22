@@ -288,3 +288,40 @@ function build_model(::Val{:land_default}, arch, NF)
     )
     return (; model, boundary_conditions = (;), initializers = inits, Δt = NF(600))
 end
+
+# --- :land_prescribed_aerodynamic_resistance, :land_bulk_richardson_aerodynamics ---------
+# `:land_default` with the aerodynamics replaced: the aerodynamic resistance as an input field, and the
+# stability-dependent exchange coefficient of `BulkRichardsonAerodynamics`, which reads the skin temperature
+# of each surface tile inside the skin temperature solve.
+
+function build_land_aerodynamics_model(arch, NF, aerodynamics)
+    grid = ColumnGrid(arch, NF, ExponentialSpacing(Δz_min = NF(0.05), Δz_max = NF(1), N = 10))
+    skin_temperature = Terrarium.ImplicitSkinTemperature(NF; solver = Terrarium.NewtonSolver(NF; iterations = 5))
+    seb = SurfaceEnergyBalance(NF; skin_temperature)
+    atmosphere = PrescribedAtmosphere(NF; aerodynamics)
+    return LandModel(grid; surface_energy_balance = seb, atmosphere)
+end
+
+function land_aerodynamics_initializers(NF)
+    return (
+        temperature = (x, z) -> NF(-1) - NF(0.02) * z,
+        saturation_water_ice = (x, z) -> min(NF(1), NF(0.8) - NF(0.05) * z),
+        snow_water_equivalent = NF(0.2),
+        snow_temperature = NF(-5),
+        air_temperature = NF(-2),
+        carbon_vegetation = NF(2),          # kgC/m²
+        vegetation_area_fraction = NF(0.5),
+    )
+end
+
+function build_model(::Val{:land_prescribed_aerodynamic_resistance}, arch, NF)
+    model = build_land_aerodynamics_model(arch, NF, Terrarium.PrescribedAerodynamicResistance(NF))
+    inits = (; land_aerodynamics_initializers(NF)..., aerodynamic_resistance = NF(150))
+    return (; model, boundary_conditions = (;), initializers = inits, Δt = NF(600))
+end
+
+function build_model(::Val{:land_bulk_richardson_aerodynamics}, arch, NF)
+    model = build_land_aerodynamics_model(arch, NF, Terrarium.BulkRichardsonAerodynamics(NF))
+    inits = (; land_aerodynamics_initializers(NF)..., windspeed = NF(3))
+    return (; model, boundary_conditions = (;), initializers = inits, Δt = NF(600))
+end
