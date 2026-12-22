@@ -37,7 +37,7 @@ stable_function(::Val{:none}, f) = NoStableCorrection(typeof(f))
 stable_function(::Val{:inverse_linear}, f) = InverseLinearStableFunction(typeof(f); stable_factor = f)
 stable_function(::Val{:quadratic_cutoff}, f) = QuadraticCutoffStableFunction(typeof(f); critical_richardson_number = f)
 
-function bulk_drag_state(NF; air_temperature, skin_temperature, windspeed)
+function bulk_drag_state(NF; air_temperature, skin_temperature, windspeed, saturated = false)
     grid = ColumnGrid(CPU(), NF, ExponentialSpacing(N = 10))
     atmosphere = PrescribedAtmosphere(NF)
     model = SurfaceEnergyModel(grid, atmosphere = atmosphere)
@@ -45,12 +45,22 @@ function bulk_drag_state(NF; air_temperature, skin_temperature, windspeed)
     set!(state.air_temperature, NF(air_temperature))
     set!(state.skin_temperature, NF(skin_temperature))
     set!(state.windspeed, NF(windspeed))
+    if saturated
+        # air at saturation, so that the virtual temperatures of the air and the saturated skin agree at equal
+        # temperatures (`Ri` then vanishes up to rounding)
+        q = state.specific_humidity[1, 1]
+        for _ in 1:5
+            q += Terrarium.compute_specific_humidity_difference(1, 1, grid, state, atmosphere, model.constants, NF(air_temperature))
+            set!(state.specific_humidity, q)
+        end
+    end
     return grid, atmosphere, model.constants, state
 end
 
 @testset "Aerodynamics: adjoints of the bulk drag coefficient" begin
     NF = Float64
-    # neutral, stable, and unstable conditions; `Ri = 0` exercises the guarded square root
+    # neutral (equal temperatures under saturated air, so that the virtual temperatures agree), stable, and unstable
+    # conditions; the guarded square roots at exactly `Ri = 0` are tested below
     cases = (
         "neutral" => (5.0, 5.0),
         "stable" => (10.0, 0.0),
@@ -58,7 +68,9 @@ end
     )
     for (stable_type, fₛ) in ((:none, 5.0), (:inverse_linear, 5.0), (:quadratic_cutoff, 10.0)), (name, (Tₐ, Tₛ)) in cases
         @testset "$stable_type, $name" begin
-            grid, atmosphere, constants, state = bulk_drag_state(NF; air_temperature = Tₐ, skin_temperature = Tₛ, windspeed = 2.0)
+            grid, atmosphere, constants, state = bulk_drag_state(
+                NF; air_temperature = Tₐ, skin_temperature = Tₛ, windspeed = 2.0, saturated = name == "neutral",
+            )
             dstate = make_zero(state)
             args = (b = 24.5, fᵤ = 2.0, fₛ = fₛ, z₀ₘ = 0.01, z₀ₕ = 0.001)
             derivs = Enzyme.autodiff(
@@ -75,8 +87,8 @@ end
             # the unstable enhancement increases with the roughness-dependent neutral coefficient
             @test derivs[4] != 0
             if name == "neutral"
-                # the derivative with respect to the unstable coefficient vanishes at Ri = 0
-                @test derivs[1] == 0
+                # the derivative with respect to the unstable coefficient vanishes at Ri = 0 (up to the rounding of Ri)
+                @test abs(derivs[1]) < 1.0e-9
             elseif name == "unstable"
                 @test derivs[1] > 0
             end
@@ -90,7 +102,7 @@ end
 
 @testset "Aerodynamics: adjoints of the Louis stability functions" begin
     NF = Float64
-    # neutral, stable, and unstable conditions; `Ri = 0` exercises the guarded square root of the unstable form
+    # neutral (equal temperatures under saturated air), stable, and unstable conditions
     cases = (
         "neutral" => (5.0, 5.0),
         "stable" => (10.0, 0.0),
@@ -98,7 +110,9 @@ end
     )
     for (name, (Tₐ, Tₛ)) in cases
         @testset "$name" begin
-            grid, atmosphere, constants, state = bulk_drag_state(NF; air_temperature = Tₐ, skin_temperature = Tₛ, windspeed = 2.0)
+            grid, atmosphere, constants, state = bulk_drag_state(
+                NF; air_temperature = Tₐ, skin_temperature = Tₛ, windspeed = 2.0, saturated = name == "neutral",
+            )
             dstate = make_zero(state)
             derivs = Enzyme.autodiff(
                 set_runtime_activity(Reverse),
@@ -113,10 +127,10 @@ end
             # the exchange coefficient is above the floor, so it does not depend on it
             @test derivs[5] == 0
             if name == "neutral"
-                # the stability factor is one at Ri = 0, independent of its coefficients
-                @test derivs[1] == 0
-                @test derivs[2] == 0
-                @test derivs[3] == 0
+                # the stability factor is one at Ri = 0, independent of its coefficients (up to the rounding of Ri)
+                @test abs(derivs[1]) < 1.0e-9
+                @test abs(derivs[2]) < 1.0e-9
+                @test abs(derivs[3]) < 1.0e-9
             elseif name == "unstable"
                 # a larger b enhances the exchange; d acts only on the stable side
                 @test derivs[1] > 0
@@ -129,6 +143,19 @@ end
             end
         end
     end
+end
+
+@testset "Aerodynamics: adjoints of the unstable functions at exactly Ri = 0" begin
+    # the square roots are guarded so that the adjoints are finite at `x = 0` (otherwise `∞ ⋅ 0` gives NaN)
+    Cₕₙ, z, z₀ₘ, κ = 2.6e-3, 10.0, 0.01, 0.4
+    sqrt_unstable = SquareRootUnstableFunction(Float64)
+    louis_unstable = LouisUnstableFunction(Float64)
+    dF_sqrt = Enzyme.autodiff(Reverse, x -> Terrarium.unstable_factor(sqrt_unstable, x, Cₕₙ), Active, Active(0.0))[1][1]
+    dF_louis = Enzyme.autodiff(Reverse, x -> Terrarium.unstable_factor(louis_unstable, x, Cₕₙ, z, z₀ₘ, κ), Active, Active(0.0))[1][1]
+    @test isfinite(dF_sqrt)
+    @test isfinite(dF_louis)
+    # Louis: Fᵤ = 1 - 3b x / (1 + C √(-x)) has the slope -3b at x = 0
+    @test dF_louis ≈ -3 * louis_unstable.b
 end
 
 @testset "Aerodynamics: adjoints beyond the stable cutoff" begin
