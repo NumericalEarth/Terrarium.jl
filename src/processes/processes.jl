@@ -31,7 +31,7 @@ include("thermodynamics/heat_conduction.jl")
 
 # Atmosphere
 
-export ConstantAerodynamics
+export ConstantAerodynamics, PrescribedAerodynamics
 include("atmosphere/aerodynamics.jl")
 
 export PrescribedAtmosphere, RainSnow, LongShortWaveRadiation, TracerGas, TracerGases, AmbientCO2
