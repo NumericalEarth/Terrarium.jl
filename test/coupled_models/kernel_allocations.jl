@@ -23,7 +23,10 @@ end
         return LandModel(grid; soil, vegetation = nothing, snow = SingleLayerSnow(NF))
     end
     for (name, model) in (("SoilModel", soil_model), ("LandModel without vegetation", land_model))
-        for (phase, f) in (("closure!", Terrarium.closure!), ("compute_auxiliary!", Terrarium.compute_auxiliary!))
+        # `compute_boundary_conditions!` covers the surface energy balance kernels of the land model (with snow,
+        # the snow-free and snow-covered tile solves and their aggregation)
+        phases = (("closure!", Terrarium.closure!), ("compute_auxiliary!", Terrarium.compute_auxiliary!), ("compute_boundary_conditions!", Terrarium.compute_boundary_conditions!))
+        for (phase, f) in phases
             @testset "$name, $phase" begin
                 @test step_allocations(f, model, 8) == step_allocations(f, model, 32)
             end

@@ -36,6 +36,7 @@ include("setup.jl")
 @testset "Terrarium CPU vs Reactant" begin
     test_model(:soil_heat_column)
     test_model(:soil_heat_column_stretched)   # array-valued (ExponentialSpacing) vertical coordinates
+    test_model(:soil_heat_column_input_bc)    # surface temperature read from a time-varying input via a `Variable` boundary condition
     test_model(:soil_heat_column_implicit)    # IMEX with implicit (tridiagonal) heat conduction and a flux top boundary
     test_model(:soil_heat_column_implicit_freezing)  # …crossing the freezing point (regularized FreeWater apparent heat capacity)
     test_model(:soil_richards_column_implicit)  # IMEX with implicit Richards flow and heat conduction, infiltration and heat advection

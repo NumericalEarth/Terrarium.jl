@@ -38,6 +38,9 @@ JuliaLocalPreferences.toml
 data/
 outputs/
 plots/
+logs/
+*.out
+*.log
 
 # Scratchspace
 scratch/

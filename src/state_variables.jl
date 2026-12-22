@@ -137,16 +137,25 @@ Reset all input `Field`s in `state` to the defaults declared by the correspondin
 unchanged. This is called by `initialize!(::ModelIntegrator)` with the variables of the current model,
 before any [`InputSource`](@ref)s are applied, so that defaults always reflect the current model
 parameters while input sources take precedence over them.
+
+`vars` is the raw variable tuple returned by `variables(model)`; the input variables are selected with
+[`input_variables`](@ref) rather than by constructing a [`Variables`](@ref) container, and the tuples are
+traversed with `fastiterate`, so that this method stays type stable and free of dynamic dictionary
+operations and can be differentiated through with Enzyme.
 """
-function reset_inputs!(state::StateVariables, vars::Variables)
-    for (name, var) in vars.inputs
+function reset_inputs!(state::StateVariables, vars::Tuple)
+    # `fastiterate` unrolls the heterogeneous tuples; a `for` loop would iterate through a
+    # type-unstable `getindex`, and Enzyme then silently drops the derivative of a `Float32` default.
+    fastiterate(input_variables(vars)) do var
+        name = varname(var)
         if !isnothing(var.default) && hasproperty(getfield(state, :inputs), name)
             set!(getproperty(getfield(state, :inputs), name), var.default)
         end
     end
-    for (name, ns) in vars.namespaces
+    fastiterate(filter(var -> isa(var, Namespace), vars)) do ns
+        name = varname(ns)
         if hasproperty(getfield(state, :namespaces), name)
-            reset_inputs!(getproperty(getfield(state, :namespaces), name), Variables(variables(ns)))
+            reset_inputs!(getproperty(getfield(state, :namespaces), name), variables(ns))
         end
     end
     return nothing
@@ -239,6 +248,47 @@ Retrieves the `Field` from `state` matching the `name` of the given variable.
 """
 @inline get_field(state, ::Union{AbstractVariable{name}, Namespace{name}}) where {name} = getproperty(state, name)
 
+# The generation-time helper must be defined before the `@generated` method that calls it: since
+# Julia 1.12, a generated function body may only reference bindings defined before the method.
+"""
+Generation-time helper for [`get_fields`](@ref). Given the type `Vars` of a tuple of
+`AbstractVariable`s and `Namespace`s, builds an expression that retrieves all matching fields
+from `state_ex` (an expression evaluating to the state container) and `vars_ex` (an expression
+evaluating to the variable tuple). The recursion over namespaces is performed here, at expansion
+time, so that the generated body for `get_fields` contains no self-call. This is what makes the
+method type stable: a runtime self-recursive `get_fields` would otherwise trigger inference's
+recursion limiting and widen the return type of the nested namespace lookups to an abstract
+`NamedTuple`.
+"""
+function _get_fields_expr(state_ex, vars_ex, ::Type{Vars}) where {Vars}
+    types = collect(Vars.parameters)
+    names = map(varname, types)
+    # deduplicate by name (keep first occurrence), as in `deduplicate_vars`
+    unique_idx = unique(i -> names[i], eachindex(types))
+    plain_idx = filter(i -> types[i] <: AbstractVariable, unique_idx)
+    ns_idx = filter(i -> types[i] <: Namespace, unique_idx)
+    plain_names = Tuple(names[i] for i in plain_idx)
+    plain_fields = map(i -> :(get_field($state_ex, $vars_ex[$i])), plain_idx)
+    fields = :(NamedTuple{$plain_names}(tuple($(plain_fields...))))
+    isempty(ns_idx) && return fields
+    ns_names = Tuple(names[i] for i in ns_idx)
+    ns_fields = map(ns_idx) do i
+        substate, subvars = gensym(:state), gensym(:vars)
+        # Namespaces of the same name declared by several components are merged, as when the state is
+        # constructed: recurse on the joined variable tuples of all `Namespace{name, Vars}` with this name
+        same_idx = filter(j -> types[j] <: Namespace && names[j] == names[i], eachindex(types))
+        subvar_types = mapreduce(j -> collect(types[j].parameters[2].parameters), vcat, same_idx)
+        subvars_ex = :(tuplejoin($(map(j -> :($vars_ex[$j].vars), same_idx)...)))
+        inner = _get_fields_expr(substate, subvars, Tuple{subvar_types...})
+        quote
+            let $substate = getproperty($state_ex, $(QuoteNode(names[i]))), $subvars = $subvars_ex
+                $inner
+            end
+        end
+    end
+    return :(merge($fields, NamedTuple{$ns_names}(tuple($(ns_fields...)))))
+end
+
 # NOTE: use `$SIGNATURES` (not `$TYPEDSIGNATURES`) here. `$TYPEDSIGNATURES` performs return-type
 # inference via `Base.return_types`, which crashes with a `BoundsError` in `may_invoke_generator`
 # when applied to this `@generated` method on Julia 1.10, breaking the docs build.
@@ -248,6 +298,7 @@ Retrieves the `Field` from `state` matching the `name` of the given variable.
 Retrieves all `Field`s from `state` matching the names of the given variables. Any `Namespace`s
 in `vars` are resolved recursively and their fields are merged into the returned `NamedTuple`
 keyed by namespace name, with the namespace's own fields collected into a nested `NamedTuple`.
+Namespaces of the same name (e.g. declared by several components) are merged into one nested tuple.
 """
 @generated get_fields(state, vars::Tuple{Vararg{Union{AbstractVariable, Namespace}}}) = _get_fields_expr(:state, :vars, vars)
 
@@ -553,17 +604,18 @@ end
 
 # Base overrides
 
-function Adapt.adapt_structure(to, state::StateVariables{NF}) where {NF}
-    return StateVariables(
-        NF,
-        closure_names(state),
-        Adapt.adapt_structure(to, state.prognostic),
-        Adapt.adapt_structure(to, state.tendencies),
-        Adapt.adapt_structure(to, state.auxiliary),
-        Adapt.adapt_structure(to, state.inputs),
-        Adapt.adapt_structure(to, state.namespaces),
-        Adapt.adapt_structure(to, state.timestepper_cache),
-        Adapt.adapt_structure(to, state.clock),
+# `StateVariables` is a `mutable struct` and therefore can never be passed as a GPU kernel argument
+# (it is not `isbits`). Adapting it yields a nested `NamedTuple` mirroring its fields instead.
+# The timestepper cache is deliberately excluded from the adapted state.
+# `getfield` is used since `getproperty` is overridden for `StateVariables`.
+function Adapt.adapt_structure(to, state::StateVariables)
+    return (
+        prognostic = adapt(to, getfield(state, :prognostic)),
+        tendencies = adapt(to, getfield(state, :tendencies)),
+        auxiliary = adapt(to, getfield(state, :auxiliary)),
+        inputs = adapt(to, getfield(state, :inputs)),
+        namespaces = adapt(to, getfield(state, :namespaces)),
+        clock = adapt(to, getfield(state, :clock)),
     )
 end
 
@@ -594,34 +646,18 @@ end
 
 # helper function e.g. for usage with Enzyme
 function Base.fill!(state::StateVariables{NF}, value) where {NF}
-    for progname in prognostic_names(state)
-        fill!(getproperty(state.prognostic, progname), NF(value))
-    end
-    for tendname in keys(state.tendencies)
-        fill!(getproperty(state.tendencies, tendname), NF(value))
-    end
-    for auxname in keys(state.auxiliary)
-        fill_field!(getproperty(state.auxiliary, auxname), NF(value))
-    end
+    fastiterate(field -> fill!(field, NF(value)), getfield(state, :prognostic))
+    fastiterate(field -> fill!(field, NF(value)), getfield(state, :tendencies))
+    fastiterate(field -> fill_field!(field, NF(value)), getfield(state, :auxiliary))
     return nothing
 end
 
 function Base.copyto!(state::SV, other::SV) where {SV <: StateVariables}
-    for progname in prognostic_names(state)
-        copyto!(getproperty(state.prognostic, progname), getproperty(other.prognostic, progname))
-    end
-    for tendname in prognostic_names(state)
-        copyto!(getproperty(state.tendencies, tendname), getproperty(other.tendencies, tendname))
-    end
-    for auxname in auxiliary_names(state)
-        copyto_field!(getproperty(state.auxiliary, auxname), getproperty(other.auxiliary, auxname))
-    end
-    for inputname in input_names(state)
-        copyto!(getproperty(state.inputs, inputname), getproperty(other.inputs, inputname))
-    end
-    for nsname in namespace_names(state)
-        copyto!(getproperty(state.namespaces, nsname), getproperty(other.namespaces, nsname))
-    end
+    fastiterate(copyto!, getfield(state, :prognostic), getfield(other, :prognostic))
+    fastiterate(copyto!, getfield(state, :tendencies), getfield(other, :tendencies))
+    fastiterate(copyto_field!, getfield(state, :auxiliary), getfield(other, :auxiliary))
+    fastiterate(copyto!, getfield(state, :inputs), getfield(other, :inputs))
+    fastiterate(copyto!, getfield(state, :namespaces), getfield(other, :namespaces))
     set!(state.clock, other.clock)
     return nothing
 end
@@ -648,39 +684,4 @@ function Base.show(io::IO, state::StateVariables{NF}) where {NF}
     print(io, "├─ Namespaces: $(keys(state.namespaces))")
     println(io)
     return print(io, "└─ Timestepper cache: $(nameof(typeof(state.timestepper_cache)))")
-end
-
-"""
-Generation-time helper for [`get_fields`](@ref). Given the type `Vars` of a tuple of
-`AbstractVariable`s and `Namespace`s, builds an expression that retrieves all matching fields
-from `state_ex` (an expression evaluating to the state container) and `vars_ex` (an expression
-evaluating to the variable tuple). The recursion over namespaces is performed here, at expansion
-time, so that the generated body for `get_fields` contains no self-call. This is what makes the
-method type stable: a runtime self-recursive `get_fields` would otherwise trigger inference's
-recursion limiting and widen the return type of the nested namespace lookups to an abstract
-`NamedTuple`.
-"""
-function _get_fields_expr(state_ex, vars_ex, ::Type{Vars}) where {Vars}
-    types = collect(Vars.parameters)
-    names = map(varname, types)
-    # deduplicate by name (keep first occurrence), as in `deduplicate_vars`
-    unique_idx = unique(i -> names[i], eachindex(types))
-    plain_idx = filter(i -> types[i] <: AbstractVariable, unique_idx)
-    ns_idx = filter(i -> types[i] <: Namespace, unique_idx)
-    plain_names = Tuple(names[i] for i in plain_idx)
-    plain_fields = map(i -> :(get_field($state_ex, $vars_ex[$i])), plain_idx)
-    fields = :(NamedTuple{$plain_names}(tuple($(plain_fields...))))
-    isempty(ns_idx) && return fields
-    ns_names = Tuple(names[i] for i in ns_idx)
-    ns_fields = map(ns_idx) do i
-        substate, subvars = gensym(:state), gensym(:vars)
-        # `Namespace{name, Vars}` => recurse on the nested variable tuple type `Vars`
-        inner = _get_fields_expr(substate, subvars, Vars.parameters[i].parameters[2])
-        quote
-            let $substate = getproperty($state_ex, $(QuoteNode(names[i]))), $subvars = $vars_ex[$i].vars
-                $inner
-            end
-        end
-    end
-    return :(merge($fields, NamedTuple{$ns_names}(tuple($(ns_fields...)))))
 end

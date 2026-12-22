@@ -16,16 +16,16 @@ Properties:
 $FIELDS
 """
 @kwdef struct ThermodynamicConstants{NF} <: Thermodynamics.Parameters.AbstractThermodynamicsParameters{NF}
-    "Isobaric specific heat capacity of dry air at standard pressure and 0°C in J/(m^3*K)"
+    "Isobaric specific heat capacity of dry air at standard pressure and 0°C in J/(kg*K)"
     specific_heat_capacity_dry_air::NF = 1004.5
 
-    "Isobaric specific heat capacity of ice at standard pressure and 0°C in J/(m^3*K)"
+    "Isobaric specific heat capacity of ice at standard pressure and 0°C in J/(kg*K)"
     specific_heat_capacity_ice::NF = 2070.0
 
-    "Isobaric specific heat capacity of liquid water at standard pressure and 0°C in J/(m^3*K)"
+    "Isobaric specific heat capacity of liquid water at standard pressure and 0°C in J/(kg*K)"
     specific_heat_capacity_liquid_water::NF = 4181.0
 
-    "Isobaric specific heat capacity of water vapor at standard pressure and 0°C in J/(m^3*K)"
+    "Isobaric specific heat capacity of water vapor at standard pressure and 0°C in J/(kg*K)"
     specific_heat_capacity_water_vapor::NF = 1859.0
 
     "Specific latent heat of fusion of water in J/kg at 0°C"
@@ -37,7 +37,7 @@ $FIELDS
     "Specific latent heat of sublimation of water in J/kg at 0°C"
     latent_heat_sublimation::NF = latent_heat_fusion + latent_heat_vaporization
 
-    "Reference temperature (0°C in Kelvin)"
+    "Reference temperature in Kelvin of the Thermodynamics.jl enthalpy and latent heat formulas (`T_0`), the triple point of water"
     temperature_reference::NF = 273.16
 
     "Freezing temperature of water in Kelvin"
@@ -59,6 +59,10 @@ end
 ThermodynamicConstants(::Type{NF}; kwargs...) where {NF} = ThermodynamicConstants{NF}(; kwargs...)
 
 Base.eltype(::ThermodynamicConstants{NF}) where {NF} = NF
+
+# Use the default positional `show` rather than the keyword-style `show` that Thermodynamics.jl (≥ v1.4)
+# defines for all `AbstractThermodynamicsParameters`, so that printing does not depend on the Thermodynamics version
+Base.show(io::IO, constants::ThermodynamicConstants) = Base.show_default(io, constants)
 
 # Material constants
 

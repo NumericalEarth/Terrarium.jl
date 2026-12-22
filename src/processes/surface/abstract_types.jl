@@ -168,6 +168,54 @@ abstract type AbstractSurfaceHydrology{NF} <: AbstractCoupledProcesses{NF} end
 
 @inline get_surface_runoff(hydrology::AbstractSurfaceHydrology) = hydrology.surface_runoff
 
+# Surface tile markers
+
+"""
+Base type for the snow tile markers. With a snow component, each grid cell is split into a snow-free and
+a snow-covered surface tile; this is currently the only level of surface tiling, so the markers split by
+snow cover alone. A tile marker passed right after `fields` selects the per-tile method of a
+surface kernel function (e.g. [`compute_skin_temperature`](@ref), [`compute_latent_heat_flux`](@ref), or
+[`compute_albedo`](@ref)), whereas the method without a tile marker computes the grid-cell value. The
+marker also names the variable namespace that holds the tile's state, returned by `nameof(tile)`.
+
+!!! note
+    The snow tile markers are a stopgap until full surface tiling (e.g. by land cover, with the snow split
+    applied within each cover tile) is implemented, at which point they are expected to be replaced.
+"""
+abstract type AbstractSnowTile end
+
+"""
+    $TYPEDEF
+
+Marker for the snow-free surface tile, i.e. the snow-free fraction `1 − f_snow` of a grid cell, or the
+whole grid cell without snow. Its variables live in the namespace `snow_free`.
+"""
+struct SnowFree <: AbstractSnowTile end
+
+"""
+    $TYPEDEF
+
+Marker for the snow-covered surface tile, i.e. the snow-covered fraction `f_snow` of a grid cell. Its
+variables live in the namespace `snow`.
+"""
+struct SnowCovered <: AbstractSnowTile end
+
+"""
+    $TYPEDSIGNATURES
+
+Return the name of the variable namespace that holds the state of the snow-free surface tile.
+"""
+Base.nameof(::SnowFree) = :snow_free
+
+"""
+    $TYPEDSIGNATURES
+
+Return the name of the variable namespace that holds the state of the snow-covered surface tile.
+"""
+Base.nameof(::SnowCovered) = :snow
+
 include("canopy_interception/abstract_types.jl")
+
 include("evapotranspiration/abstract_types.jl")
+
 include("runoff/abstract_types.jl")

@@ -51,6 +51,26 @@ function build_model(::Val{:soil_heat_column_stretched}, arch, NF)
     return (; model, boundary_conditions = bcs, initializers = inits, Δt = NF(600))
 end
 
+# --- :soil_heat_column_input_bc — :soil_heat_column with an input-valued surface temperature
+# `PrescribedSurfaceTemperature(:T_ub)` without a value makes the boundary condition hold a `Variable`
+# placeholder, which `getbc` resolves to the input field `T_ub` inside the halo-filling kernel, so the
+# `Variable` itself must be a valid (isbits) kernel argument. The input is a cyclical `FieldTimeSeries`
+# (four snapshots, 12 h period), so the boundary value also changes inside the compiled loop.
+function build_model(::Val{:soil_heat_column_input_bc}, arch, NF)
+    grid = ColumnGrid(arch, NF, UniformSpacing(Δz = NF(0.2), N = 10))
+    model = SoilModel(grid; soil = noflow_soil(NF))
+    bcs = PrescribedSurfaceTemperature(:T_ub)
+    # snapshots every 3 h; `Cyclical()` infers the period 4 × 3 h = 12 h from the spacing
+    times = 0.0:(3 * 3600.0):(9 * 3600.0)
+    surface_temperature = FieldTimeSeries(grid, XY(), times; time_indexing = Cyclical())
+    for (n, T_ub) in enumerate((1, -2, 3, 0))
+        set!(surface_temperature[n], NF(T_ub))
+    end
+    inputs = InputSource(surface_temperature; name = :T_ub, units = u"°C")
+    inits = (temperature = (x, z) -> NF(-1) - NF(0.05) * z,)
+    return (; model, boundary_conditions = bcs, initializers = inits, inputs, Δt = NF(600))
+end
+
 # --- :soil_heat_column_implicit — :soil_heat_column with implicit heat conduction ---------
 # Same column as :soil_heat_column, integrated with `IMEX(ForwardEuler, BackwardEuler)` so that the
 # interior heat conduction runs through the `Picard` solver with a `TridiagonalOperator` (two Picard
@@ -122,7 +142,7 @@ function build_model(::Val{:soil_richards_column_implicit}, arch, NF)
 end
 
 # --- :soil_heat_global — global ColumnRingGrid SoilModel (heat conduction) --------------
-# Mirrors examples/simulations/soil_heat_global.jl, but with a synthetic all-land mask
+# Mirrors examples/simulations/soil_global.jl, but with a synthetic all-land mask
 # (no NetCDF inputs in CI) and a purely functional, smooth surface BC (no array gather).
 
 function build_model(::Val{:soil_heat_global}, arch, NF)
@@ -245,7 +265,7 @@ end
 # phenology/carbon/dynamics, `SoilEnergyWaterCarbon` with Richards-equation hydrology and SURFEX
 # hydraulics, `SingleLayerSnow`, default surface energy balance and hydrology), except the
 # skin-temperature solver: the default `RootSolver` iterates to a tolerance, and that convergence-tested
-# loop cannot be raised to StableHLO (see docs/dev/plans/2026-08-04-1-reactant_coupled_land_model.md),
+# loop cannot be raised to StableHLO (see docs/dev/plans/archive/2026-08-04-1-reactant_coupled_land_model.md),
 # so the fixed-iteration `NewtonSolver` is used as in :land_soil_snow.
 #
 # Cold conditions as in :land_soil_snow (no melt, so the comparison does not hinge on the exact step at

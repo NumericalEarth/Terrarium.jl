@@ -113,3 +113,18 @@ Stefan-Boltzmann law ``M = \\epsilon \\sigma T^4`` where T is the surface temper
 and ϵ is the emissivity and σ is the Stefan-Boltzmann constant.
 """
 @inline stefan_boltzmann(c::UniversalConstants, T, ϵ) = ϵ * c.stefan_boltzmann_constant * T^4
+
+"""
+    $TYPEDSIGNATURES
+
+Inverse of the Stefan-Boltzmann law (see [`stefan_boltzmann`](@ref)): the temperature `T = (M / (ϵσ))^(1/4)`
+in Kelvin of a surface with emissivity `ϵ` that emits the radiant exitance `M`. Negative exitances are
+treated as zero. The fourth root is written as a float power (not `sqrt`) so that it has no reachable
+throw path in kernels.
+"""
+@inline function inverse_stefan_boltzmann(c::UniversalConstants, M, ϵ)
+    σ = c.stefan_boltzmann_constant
+    x = max(M / (ϵ * σ), zero(M))
+    T = x^(one(x) / 4)
+    return T
+end

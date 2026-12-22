@@ -202,9 +202,9 @@ Store the storage-limited Darcy-type meltwater outflow `M_r` (m/s SWE) at grid c
 where the implicit step sets it.
 """
 @propagate_inbounds function compute_meltwater_flux!(out, i, j, grid, fields, snow::SingleLayerSnow, ::Explicit)
-    θ_liq = liquid_water_fraction(i, j, grid, fields, snow)
+    ξ_w = liquid_water_fraction(i, j, grid, fields, snow)
     W_snow = snow_water_equivalent(i, j, grid, fields, snow)
-    out.meltwater_flux[i, j, end] = compute_meltwater_outflow(snow.hydraulic_properties, θ_liq, W_snow)
+    out.meltwater_flux[i, j, end] = compute_meltwater_outflow(snow.hydraulic_properties, ξ_w, W_snow)
     return nothing
 end
 

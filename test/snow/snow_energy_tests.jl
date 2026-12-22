@@ -21,7 +21,7 @@ using Test
     @testset "recovery: frozen (T < 0)" begin
         set!(state.snow_water_equivalent, W)
         T0 = NF(-5)
-        U_v = T0 * ρ_snow * c_i - Lθ          # frozen: θ_liq = 0
+        U_v = T0 * ρ_snow * c_i - Lθ          # frozen: ξ_w = 0
         set!(state.snow_energy, U_v * d_snow)
         Terrarium.closure!(state, grid, closure, snow, constants)
         @test all(state.snow_temperature .≈ T0)

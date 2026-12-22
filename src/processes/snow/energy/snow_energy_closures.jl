@@ -4,7 +4,7 @@
     $TYPEDEF
 
 Energy–temperature closure for snow volumes. For [`SingleLayerSnow`](@ref), the depth-averaged snow
-temperature `T_snow` (°C) and liquid water fraction `θ_liq` are recovered from the depth-integrated internal energy
+temperature `T_snow` (°C) and liquid water fraction `ξ_w` are recovered from the depth-integrated internal energy
 `Ū_snow` (J/m²) using the medium-agnostic `FreeWater` enthalpy relations, treating the bulk snowpack as an ice-water-air
 mixture. The internal energy is defined as:
 ```math

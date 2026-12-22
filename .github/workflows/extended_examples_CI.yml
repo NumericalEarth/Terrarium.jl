@@ -1,0 +1,52 @@
+name: Extended Examples CI
+on:
+  schedule:
+    - cron: 0 3 * * 1 # every Monday at 03:00 UTC
+  workflow_dispatch: # allow manual triggering
+permissions:
+  contents: read
+jobs:
+  test:
+    # scheduled runs always use the default branch; also restrict manual runs to `main`
+    if: github.ref == 'refs/heads/main'
+    name: ${{ matrix.example }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        version:
+          - "1.13"
+        os:
+          - ubuntu-latest
+        arch:
+          - x64
+        # all examples except the automatic differentiation ones (autodiff/ and hybrid_models/),
+        # each in a separate job; the global examples run at a reduced resolution since only CPU
+        # runners are available
+        example:
+          - extending/linear_heat_conduction.jl
+          - extending/linear_ode_exp_growth.jl
+          - extending/simple_snow_ddm.jl
+          - simulations/land_column.jl
+          - simulations/land_global_era5.jl --nlat-half=24
+          - simulations/snow_global.jl --nlat-half=24
+          - simulations/soil_carbon_one_pool.jl
+          - simulations/soil_global.jl --nlat-half=24
+          - simulations/soil_global_era5.jl --nlat-half=24
+          - simulations/soil_heat_column.jl
+          - simulations/soil_timestepping.jl
+          - simulations/speedy_dry_land.jl
+          - simulations/speedy_wet_land.jl
+          - simulations/vegetation_global.jl --nlat-half=24
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: ${{ matrix.version }}
+          arch: ${{ matrix.arch }}
+      - uses: julia-actions/cache@v2
+      - name: Install dependencies (scripts)
+        run: julia --project=examples/ -e 'using Pkg; Pkg.develop(PackageSpec(path=pwd())); Pkg.instantiate()'
+      - name: Run ${{ matrix.example }}
+        run: julia --project=examples/ examples/${{ matrix.example }}

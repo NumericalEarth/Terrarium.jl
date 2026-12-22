@@ -4,7 +4,8 @@
 #
 # When differentiating through a model integration, AD would usually need to keep track of every single intermediate value that contributes to our output. For long integrations this quickly becomes infeasible due to its high memory demand. Therefore we support checkpointing schemes from [Checkpointing.jl](https://github.com/Argonne-National-Laboratory/Checkpointing.jl) for these cases that only save selected intermediate values and recompute all other intermediate values when needed. For Enzyme.jl this also has another very practical advantage: the first compile time for the gradient is much lower.
 #
-# Without much further ado, let us look into how we can differentiate Terrarium hands-on and perform a small sensitivity analysis of a one column soil model. First, we set up our model as usual:
+# Without much further ado, let us look into how we can differentiate Terrarium hands-on and perform a small sensitivity analysis of a one column soil model. First, we set up our model as usual.
+# Everything below is written so that it also works on a `GPU()` grid, but reverse-mode Enzyme through CUDA kernel launches currently fails inside Enzyme's custom-rule handling (`AssertionError: roots_val isa LLVM.Value`, Enzyme v0.13.220 with CUDA v6.4.1), so the example runs on the CPU. For GPU differentiation, see the Reactant-based examples.
 
 using Terrarium
 
@@ -36,12 +37,13 @@ scheme = Revolve(1)
 # We want to perform a sensitivity analysis of the temperature of the second lowest soil layer ``T_f`` at the end of our simulation with respect to the initial conditions of our simulation ``\mathbf{U}_0``, ``\mathbf{T}_0``, where ``\mathbf{U}`` is the internal energy.
 #
 # Enzyme's `autodiff` is it's core function that we can use to compute vector-Jacobian products (vJP) for the reverse-mode AD of our `run!` function that integrates our model using the `integrator` that we initialized. We define a function that returns the temperature of the second lowest soil layer after a time integration of 10 steps.
+# The layer temperature is extracted with a reduction over a one-element view rather than by indexing, because scalar indexing into a GPU array is not allowed.
 
 dintegrator = make_zero(integrator)
 
 function layer_temperature(integrator)
     run!(integrator, scheme, 10)
-    return interior(integrator.state.temperature)[1, 1, 2]
+    return sum(view(interior(integrator.state.temperature), :, :, 2))
 end
 
 # While doing that we allocated a shadow memory `dintegrator` for Enzyme in which it can accumulate the vJP (see Enzyme docs for more information).
@@ -56,9 +58,9 @@ end
 
 # Let's look at the results that were accumulated in our shadow memory `dintegrator` by Enzyme and plot them!
 
-dU = interior(dintegrator.state.internal_energy)[1, 1, :]
-dT = interior(dintegrator.state.temperature)[1, 1, :]
-zs = znodes(integrator.state.temperature)
+dU = Array(interior(dintegrator.state.internal_energy))[1, 1, :]
+dT = Array(interior(dintegrator.state.temperature))[1, 1, :]
+zs = on_architecture(CPU(), znodes(integrator.state.temperature))
 
 # For temperature:
 
@@ -141,7 +143,7 @@ end
 # The output `∂T_∂κ_quartz` holds the sensitivities ``\partial T(k) / \partial \kappa_\text{quartz}`` for each layer ``k``.
 # We can plot the final temperature profile and the sensitivities as a function of soil depth:
 
-zs = znodes(integrator.state.temperature)
+zs = on_architecture(CPU(), znodes(integrator.state.temperature))
 
 # Final temperature profile:
 
@@ -154,7 +156,7 @@ f4
 
 f5 = Makie.Figure()
 Makie.Axis(f5[1, 1], ylabel = "Soil depth (m)", xlabel = "Sensitivity ∂T/∂κ_quartz  (K / (W·m⁻¹⋅K⁻¹))")
-Makie.scatterlines!(f5[1, 1], ∂T_∂κ_quartz, zs)
+Makie.scatterlines!(f5[1, 1], Array(∂T_∂κ_quartz), zs)
 f5
 
 # The behavior of the sensitivity is physically consistent: the higher the conductivity, the quicker the heating from above (with the surface temperature higher than the initial soil temperature) can propagate downwards. Logically, there is only sensitivity for layers that have already seen a change in temperature during this (short) time integration.
@@ -210,7 +212,8 @@ dintegrator = make_zero(integrator)
     Const(50),
 )
 
-# A single reverse pass has given us all 19 derivatives. Parameters carry different units and span
+# A single reverse pass has given us the derivative with respect to every one of the `length(θ)`
+# parameters. Parameters carry different units and span
 # several orders of magnitude, so comparing the raw derivatives is misleading; we instead scale each
 # one by its parameter value, giving the response to a *fractional* change in that parameter,
 # ``\theta_i \, \partial \bar{T} / \partial \theta_i``, in kelvin:
@@ -219,7 +222,7 @@ scaled_sensitivities = θ .* dθ
 
 # Before trusting those numbers we should check them against something independent. Finite
 # differences are the obvious reference: perturb one parameter at a time and re-run the model.
-# A central difference costs two forward runs per parameter, so the whole check costs `2 * 19`
+# A central difference costs two forward runs per parameter, so the whole check costs `2 * length(θ)`
 # integrations to reproduce what one reverse pass gave us. That ratio is the reason reverse mode
 # matters, and it only gets worse as the parameter count grows.
 #
@@ -228,51 +231,66 @@ scaled_sensitivities = θ .* dθ
 # too large and the truncation error of the difference quotient dominates, too small and
 # floating-point cancellation does. For `Float32` a relative step of about 1% sits near the
 # sweet spot.
+#
+# Some parameters sit on the edge of their admissible range: the texture fractions are bounded to
+# the unit interval, and this column is pure sand, so `sand = 1` cannot be increased. The parameter
+# table carries the bounds of every parameter, in the same order as `θ`, and we fall back to a
+# one-sided difference whenever a perturbation would leave them. The three texture fractions are
+# additionally constrained to sum to one, so none of them can be perturbed on its own at all; we
+# skip the reference for those. The adjoint still returns their partial derivatives, which are
+# meaningful in combination, e.g. along the constraint-preserving direction of trading sand for silt.
 
-function finite_difference_sensitivities(θ, integrator, steps; relative_step = 1.0f-2)
-    scaled = similar(θ)
-    for i in eachindex(θ)
+parameter_bounds = params[:bounds]
+unconstrained = map(name -> !contains(name, ".texture."), parameter_names)
+
+function finite_difference_sensitivities(θ, bounds, unconstrained, integrator, steps; relative_step = 1.0f-2)
+    scaled = fill!(similar(θ), NaN)
+    for i in findall(unconstrained)
         ## fall back to an absolute step for parameters whose value is zero
         h = ifelse(iszero(θ[i]), relative_step, relative_step * abs(θ[i]))
         θ₊ = copy(θ)
         θ₊[i] += h
         θ₋ = copy(θ)
         θ₋[i] -= h
-        derivative = (mean_temperature(θ₊, integrator, steps) - mean_temperature(θ₋, integrator, steps)) / 2h
+        derivative = if θ₊[i] ∉ bounds[i]
+            (mean_temperature(θ, integrator, steps) - mean_temperature(θ₋, integrator, steps)) / h
+        elseif θ₋[i] ∉ bounds[i]
+            (mean_temperature(θ₊, integrator, steps) - mean_temperature(θ, integrator, steps)) / h
+        else
+            (mean_temperature(θ₊, integrator, steps) - mean_temperature(θ₋, integrator, steps)) / 2h
+        end
         scaled[i] = θ[i] * derivative
     end
     return scaled
 end
 
-@time fd_sensitivities = finite_difference_sensitivities(θ, integrator, 50)
+@time fd_sensitivities = finite_difference_sensitivities(θ, parameter_bounds, unconstrained, integrator, 50)
 
-# Plotting the two on the same axes, the finite differences fall on top of the adjoint values.
-# The tick labels are written out in full rather than taken from the last component of each
-# parameter path, since the thermal conductivities and the heat capacities are named for the same
-# five constituents and would otherwise be indistinguishable on the axis:
+# Plotting the two on the same axes, the finite differences fall on top of the adjoint values
+# (the skipped texture fractions have no reference marker).
+# The tick labels keep the last two components of each parameter path, since the thermal
+# conductivities and the heat capacities are named for the same five constituents and would
+# otherwise be indistinguishable on the axis:
 
-axis_labels = [
-    "κ water", "κ ice", "κ air", "κ quartz", "κ mineral", "κ organic",
-    "C water", "C ice", "C air", "C mineral", "C organic",
-    "K sat", "wilting point", "field cap.", "field cap. exp", "field cap. min", "residual sat.",
-    "ρ soc", "ρ org",
-]
-@assert length(axis_labels) == length(θ) "expected $(length(θ)) axis labels, got $(length(axis_labels)): $(parameter_names)"
+axis_labels = map(parameter_names) do name
+    components = split(name, '.')
+    return join(components[(end - 1):end], '.')
+end
 
-f6 = Makie.Figure(size = (900, 450))
+f6 = Makie.Figure(size = (1200, 500))
 ax = Makie.Axis(
     f6[1, 1],
     ylabel = "Sensitivity θᵢ ∂T̄/∂θᵢ (K)",
     xlabel = "Parameter",
     xticks = (1:length(θ), axis_labels),
-    xticklabelrotation = π / 4,
+    xticklabelrotation = π / 3,
 )
 Makie.scatterlines!(ax, 1:length(θ), Array(scaled_sensitivities), label = "Enzyme (reverse mode)")
 Makie.scatter!(
     ax, 1:length(θ), Array(fd_sensitivities),
     marker = :xcross, markersize = 14, color = :black, label = "Finite differences",
 )
-Makie.axislegend(ax)
+Makie.axislegend(ax, position = :lb)
 Makie.save("plots/terrarium_soil_sensitivities.png", f6)
 f6
 

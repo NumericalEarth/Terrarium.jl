@@ -78,3 +78,9 @@ compute_surface_upwelling_radiation
 ```@docs; canonical = false
 compute_radiative_fluxes!
 ```
+
+With snow, the grid-cell `skin_temperature` holds the radiative skin temperature formed from the aggregated upwelling longwave radiation and the blended emissivity:
+
+```@docs; canonical = false
+compute_radiative_skin_temperature
+```

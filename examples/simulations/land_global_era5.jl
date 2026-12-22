@@ -1,7 +1,7 @@
 # # [Global land simulation forced by ERA5-Land](@id land_global_era5)
 #
-# This example configures a fully-coupled global [`LandModel`](@ref) at ~1° resolution (N72, 72
-# Gaussian rings) and drives it using ERA5-Land reanalysis data. The model couples
+# This example configures a fully-coupled global [`LandModel`](@ref), by default at ~1° resolution (N72,
+# 72 Gaussian rings), and drives it using ERA5-Land reanalysis data. The model couples
 #
 # * a [`SoilEnergyWaterCarbon`](@ref) column solving for transient heat conduction in all soil columns,
 # * a single-layer snowpack ([`SingleLayerSnow`](@ref)),
@@ -20,6 +20,7 @@
 
 using Terrarium
 
+using ArgParse
 using CUDA
 using Dates
 using Oceananigans.OutputWriters: JLD2Writer
@@ -33,20 +34,35 @@ import RingGrids
 
 import DisplayAs #hide
 
+# The horizontal resolution of the model grid can be set from the command line via the number of
+# latitude rings per hemisphere of the full Gaussian grid, e.g. `--nlat-half 48`. The command-line
+# options are only parsed when the script is run directly; otherwise (e.g. when it is `include`d) the
+# defaults are used.
+settings = ArgParseSettings()
+@add_arg_table! settings begin
+    "--nlat-half"
+    help = "number of latitude rings per hemisphere of the full Gaussian model grid (72 ≈ 1°)"
+    arg_type = Int
+    default = 72
+end
+run_as_script = abspath(PROGRAM_FILE) == @__FILE__
+cli_args = run_as_script ? ARGS : String[]
+nlat_half = parse_args(cli_args, settings)["nlat-half"]
+
 # Run on GPU if available, otherwise CPU.
 arch = CUDA.functional() ? GPU() : CPU()
 NF = Float32
 @info "Setting up global land simulation on $arch" #hide
 
 # ## Grid and land mask
-# As in the [global soil heat example](@ref soil_heat_global), we build a masked
-# [`ColumnRingGrid`](@ref) at ~1° resolution (72 Gaussian rings), keeping only grid points with more
+# As in the [global soil example](@ref soil_global), we build a masked
+# [`ColumnRingGrid`](@ref) at ~1° resolution (72 Gaussian rings) by default, keeping only grid points with more
 # than 50% land cover. The land-sea mask is loaded from the ERA5-Land invariants asset and regridded
 # onto the model grid. We use an exponentially-spaced soil column so that the near-surface layers,
 # where the diurnal and seasonal signals are strongest, are resolved most finely. The minimum layer
 # thickness is set to a relatively coarse 10 cm for now to maintain numerical stability. Future Development
 # of improved timestepping methods will relax this constraint.
-model_rings = on_architecture(arch, RingGrids.FullGaussianGrid(72))
+model_rings = on_architecture(arch, RingGrids.FullGaussianGrid(nlat_half))
 invariants_asset = ERA5LandInvariants()
 land_sea_frac_native = RingGrids.Field(arch, invariants_asset, "lsm"; NF)
 land_sea_frac = RingGrids.interpolate(model_rings, land_sea_frac_native)
@@ -62,6 +78,7 @@ lat_masked = grid_lat[land_mask_cpu]
 # the N72 grid. The full file is large (several GB), so we open each variable lazily and materialize
 # only the time slices needed at each step. Missing (ocean) values are replaced with `NaN`.
 load_forcing(name) = Terrarium.load_asset(ERA5LandForcings(), name; NF)
+forcing_grid = Terrarium.native_grid(ERA5LandForcings()) # N72
 
 t2m = load_forcing("t2m")     # 2 m air temperature (K)
 d2m = load_forcing("d2m")     # 2 m dewpoint temperature (K)
@@ -120,7 +137,7 @@ snowfall = deaccumulate(sf)                                                   # 
 rainfall = max.(total_precipitation .- snowfall, zero(NF))                    # liquid = total - snow
 
 # ## Prescribed LAI climatology
-# The `ERA5LandLeafAreaIndex` asset holds a daily LAI climatology (1980–2010) at the target ~1° (N72)
+# The `ERA5LandLeafAreaIndex` asset holds a daily LAI climatology (1980–2010) at ~1° (N72)
 # resolution; `cycle = true` repeats it every year over the whole simulation. We use the
 # high-vegetation LAI (`lai_hv`).
 lai_asset = ERA5LandLeafAreaIndex(Terrarium.N72)
@@ -145,22 +162,22 @@ land = LandModel(grid; soil, vegetation, snow, atmosphere, initializer)
 
 # ## Assembling the input sources
 # Each converted field becomes a time-varying [`InputSource`](@ref) bound to the model grid. The
-# meteorological forcings already live on the model's N72 rings, so no spatial regridding is needed;
-# the LAI climatology is regridded from its native grid. We anchor every source to a common `reftime`
+# meteorological forcings and the LAI climatology are regridded from their native N72 grids onto the
+# model grid (this is a no-op at the default resolution). We anchor every source to a common `reftime`
 # (the first record of the meteorological file) so the de-accumulated fluxes — whose time axis starts
 # one hour later — stay aligned in time with the instantaneous fields; simulation time `t = 0` then
 # corresponds to the start of the forcing year.
 reftime = first(dims(t2m, Ti))
 inputs = InputSources(
-    InputSource(grid, air_temperature; name = :air_temperature, units = u"°C", reftime),
-    InputSource(grid, air_pressure; name = :air_pressure, units = u"Pa", reftime),
-    InputSource(grid, wind_u; name = :wind_u, units = u"m/s", reftime),
-    InputSource(grid, wind_v; name = :wind_v, units = u"m/s", reftime),
-    InputSource(grid, specific_humidity; name = :specific_humidity, units = u"kg/kg", reftime),
-    InputSource(grid, rainfall; name = :rainfall, units = u"m/s", reftime),
-    InputSource(grid, snowfall; name = :snowfall, units = u"m/s", reftime),
-    InputSource(grid, shortwave_down; name = :surface_shortwave_down, units = u"W/m^2", reftime),
-    InputSource(grid, longwave_down; name = :surface_longwave_down, units = u"W/m^2", reftime),
+    InputSource(grid, air_temperature; name = :air_temperature, units = u"°C", reftime, source_grid = forcing_grid),
+    InputSource(grid, air_pressure; name = :air_pressure, units = u"Pa", reftime, source_grid = forcing_grid),
+    InputSource(grid, wind_u; name = :wind_u, units = u"m/s", reftime, source_grid = forcing_grid),
+    InputSource(grid, wind_v; name = :wind_v, units = u"m/s", reftime, source_grid = forcing_grid),
+    InputSource(grid, specific_humidity; name = :specific_humidity, units = u"kg/kg", reftime, source_grid = forcing_grid),
+    InputSource(grid, rainfall; name = :rainfall, units = u"m/s", reftime, source_grid = forcing_grid),
+    InputSource(grid, snowfall; name = :snowfall, units = u"m/s", reftime, source_grid = forcing_grid),
+    InputSource(grid, shortwave_down; name = :surface_shortwave_down, units = u"W/m^2", reftime, source_grid = forcing_grid),
+    InputSource(grid, longwave_down; name = :surface_longwave_down, units = u"W/m^2", reftime, source_grid = forcing_grid),
     InputSource(
         grid, lai_highveg;
         name = :leaf_area_index,
@@ -180,7 +197,7 @@ inputs = InputSources(
 # ensures the initialization is consistent with the prescribed atmospheric state.
 t2m_mean = mean(t2m; dims = Ti)  # average over time axis
 t2m_mean_C = Terrarium.kelvin_to_celsius.(constants, t2m_mean)
-t2m_mean_field = RingGrids.Field(Array(reshape(t2m_mean_C, :)), Terrarium.native_grid(ERA5LandForcings()))
+t2m_mean_field = RingGrids.Field(Array(reshape(t2m_mean_C, :)), forcing_grid)
 t2m_mean_on_grid = RingGrids.interpolate(on_architecture(CPU(), grid.rings), t2m_mean_field)
 
 # The initializer declares its surface temperature as the input variable `initial_surface_temperature`,

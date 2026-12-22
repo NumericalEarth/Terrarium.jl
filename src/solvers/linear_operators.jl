@@ -354,15 +354,18 @@ end
 
 @inline compute_implicit_advection_tendency(i, j, k, grid, ::Nothing, ϕ) = zero(grid)
 
+# `@inbounds` here, as in Oceananigans' own `get_coefficient` methods: the solver kernel's `@inbounds`
+# block does not reach this far, since the solver calls these through plain `@inline` functions
+# (e.g. `pivot`). A bounds check left in a kernel is a throw path that Reactant cannot raise.
 @inline Oceananigans.Solvers.get_coefficient(i, j, k, grid, ::ImplicitDiffusionLowerDiagonal, p, ::ZDirection, face_conductivity, face_velocity, diagonal_coefficient, Δt, args...) =
-    compute_implicit_diffusion_lower_diagonal(i, j, k, grid, face_conductivity, Δt) +
+    @inbounds compute_implicit_diffusion_lower_diagonal(i, j, k, grid, face_conductivity, Δt) +
     compute_implicit_advection_lower_diagonal(i, j, k, grid, face_velocity, Δt)
 
 @inline Oceananigans.Solvers.get_coefficient(i, j, k, grid, ::ImplicitDiffusionDiagonal, p, ::ZDirection, face_conductivity, face_velocity, diagonal_coefficient, Δt, args...) =
-    compute_implicit_diffusion_diagonal(i, j, k, grid, face_conductivity, face_velocity, diagonal_coefficient, Δt, args...)
+    @inbounds compute_implicit_diffusion_diagonal(i, j, k, grid, face_conductivity, face_velocity, diagonal_coefficient, Δt, args...)
 
 @inline Oceananigans.Solvers.get_coefficient(i, j, k, grid, ::ImplicitDiffusionUpperDiagonal, p, ::ZDirection, face_conductivity, face_velocity, diagonal_coefficient, Δt, args...) =
-    compute_implicit_diffusion_upper_diagonal(i, j, k, grid, face_conductivity, Δt) +
+    @inbounds compute_implicit_diffusion_upper_diagonal(i, j, k, grid, face_conductivity, Δt) +
     compute_implicit_advection_upper_diagonal(i, j, k, grid, face_velocity, Δt)
 
 """

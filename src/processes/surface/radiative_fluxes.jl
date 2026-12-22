@@ -134,7 +134,14 @@ variables(::DiagnosedRadiativeFluxes) = (
     auxiliary(:surface_net_radiation, Surface(XY()), units = u"W/m^2", desc = "Net radiation budget"),
 )
 
-""" $TYPEDSIGNATURES """
+"""
+    $TYPEDSIGNATURES
+
+Standalone launch of the diagnosed radiative fluxes on the grid-cell (root) state, from the current
+`skin_temperature`, `albedo`, and `emissivity`. Meant for configurations without snow: with a snow component,
+the surface is split into snow-free and snow-covered tiles, whose fluxes are computed and aggregated by
+[`solve_surface_energy_balance!`](@ref) instead.
+"""
 function compute_auxiliary!(
         state, grid,
         rad::DiagnosedRadiativeFluxes,
@@ -214,6 +221,35 @@ end
     # Compute and return net radiation
     surface_net_radiation = compute_surface_net_radiation(rad, SW_up, SW_down, LW_up, LW_down)
     return surface_net_radiation
+end
+
+"""
+    $TYPEDSIGNATURES
+
+Compute the radiative skin temperature `T_rad` (°C) at `i, j`, i.e. the temperature at which a surface with the
+current `emissivity` `ϵ` emits the current upwelling longwave radiation `L↑`, given the downwelling longwave
+radiation `L↓`,
+
+    ϵσ(T_rad + 273.15 K)⁴ = L↑ − (1 − ϵ)·L↓
+
+where σ is the Stefan-Boltzmann constant (see [`inverse_stefan_boltzmann`](@ref)). With snow, this is the
+grid-cell skin temperature formed from the aggregated `surface_longwave_up` and the blended `emissivity`, so
+that a coupled atmosphere that sees a single surface temperature emits the same longwave radiation.
+"""
+@propagate_inbounds function compute_radiative_skin_temperature(
+        i, j, grid, fields,
+        rad::AbstractRadiativeFluxes,
+        abd::AbstractAlbedo,
+        consts::PhysicalConstants,
+        atmos::AbstractAtmosphere
+    )
+    LW_up = longwave_up(i, j, grid, fields, rad)
+    LW_down = longwave_down(i, j, grid, fields, atmos)
+    ϵ = emissivity(i, j, grid, fields, abd)
+    L_emit = LW_up - (1 - ϵ) * LW_down
+    T = inverse_stefan_boltzmann(consts.universal, L_emit, ϵ)
+    T_rad = kelvin_to_celsius(consts.thermodynamics, T)
+    return T_rad
 end
 
 ## Kernels
