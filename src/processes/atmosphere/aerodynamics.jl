@@ -20,15 +20,13 @@ Compute the bulk drag coefficient for heat and moisture transfer at grid cell `i
 """
     $TYPEDEF
 
-Aerodynamics with the bulk drag coefficient for heat and moisture transfer prescribed as an input variable, as when an
+Aerodynamics with the aerodynamic resistance to heat and vapor transfer prescribed as an input variable, as when an
 external coupler computes it.
 """
-struct PrescribedAerodynamics{NF} <: AbstractAerodynamics{NF} end
+struct PrescribedAerodynamicResistance{NF} <: AbstractAerodynamics{NF} end
 
-PrescribedAerodynamics(::Type{NF}) where {NF} = PrescribedAerodynamics{NF}()
+PrescribedAerodynamicResistance(::Type{NF}) where {NF} = PrescribedAerodynamicResistance{NF}()
 
-variables(::PrescribedAerodynamics{NF}) where {NF} = (
-    input(:drag_coefficient, Atmosphere(XY()), default = NF(1.2e-3), desc = "Bulk drag coefficient for heat and moisture transfer [-]"),
+variables(::PrescribedAerodynamicResistance{NF}) where {NF} = (
+    input(:aerodynamic_resistance, Atmosphere(XY()), default = NF(1 / (1.2e-3 * 0.1)), units = u"s/m", desc = "Aerodynamic resistance to heat and vapor transfer"),
 )
-
-@propagate_inbounds drag_coefficient(i, j, grid, fields, ::PrescribedAerodynamics) = fields.drag_coefficient[i, j]

@@ -117,13 +117,19 @@ variables(atmos::PrescribedAtmosphere{NF}) where {NF} = (
 
 Compute the aerodynamic resistance (inverse conductance) at grid cell `i, j`.
 """
-@propagate_inbounds function aerodynamic_resistance(i, j, grid, fields, atmos::PrescribedAtmosphere{NF}) where {NF}
-    let C = drag_coefficient(i, j, grid, fields, atmos.aerodynamics)
+@propagate_inbounds aerodynamic_resistance(i, j, grid, fields, atmos::PrescribedAtmosphere) =
+    aerodynamic_resistance(i, j, grid, fields, atmos, atmos.aerodynamics)
+
+@propagate_inbounds function aerodynamic_resistance(i, j, grid, fields, atmos::PrescribedAtmosphere, aerodynamics::AbstractAerodynamics)
+    let C = drag_coefficient(i, j, grid, fields, aerodynamics)
         Vₐ = windspeed(i, j, grid, fields, atmos)
         rₐ = 1 / (C * Vₐ)
         return rₐ
     end
 end
+
+@propagate_inbounds aerodynamic_resistance(i, j, grid, fields, atmos::PrescribedAtmosphere, ::PrescribedAerodynamicResistance) =
+    fields.aerodynamic_resistance[i, j]
 
 """
     air_temperature(i, j, grid, fields, ::PrescribedAtmosphere)
