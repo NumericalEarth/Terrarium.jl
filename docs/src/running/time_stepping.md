@@ -48,7 +48,7 @@ integrator.state.temperature   # current temperature Field
 ## Time stepping schemes
 
 Each model carries a single `timestepper` (set via the `timestepper` keyword on the model constructor).
-[`LandModel`](@ref), and [`SoilModel`](@ref) with Richards-equation water flow, default to the implicit-explicit `IMEX(ForwardEuler(NF; Δt), BackwardEuler(NF))`, with a time step of 15 minutes for `LandModel` and 1 hour for `SoilModel` (see [Implicit-explicit time stepping](@ref)); all other models, including `SoilModel` without water flow, default to `ForwardEuler(NF)`, whose default time step is 300 s.
+[`LandModel`](@ref), and [`SoilModel`](@ref) with Richards-equation water flow, default to the implicit-explicit `IMEX(ForwardEuler(NF; Δt), BackwardEuler(NF))`, with a time step of 1 hour (see [Implicit-explicit time stepping](@ref)); all other models, including `SoilModel` without water flow, default to `ForwardEuler(NF)`, whose default time step is 300 s.
 Terrarium currently provides two explicit time steppers, [`ForwardEuler`](@ref) and [`Heun`](@ref):
 
 ```@docs; canonical = false
@@ -88,7 +88,7 @@ A single IMEX step of size ``\Delta t`` consists of the following stages:
 
 This is sequential (Lie) operator splitting: the IMEX composes the steps of its two partners without depending on how either is done.
 
-`IMEX(ForwardEuler(NF; Δt), BackwardEuler(NF))` is the default timestepper of [`LandModel`](@ref) (`Δt = 900`) and of [`SoilModel`](@ref) with Richards-equation water flow (`Δt = 3600`). Under `IMEX`, the snow meltwater drainage and the basal snow heat conduction of a `LandModel` are implicit as well (see [Implicit meltwater drainage](@ref) and [Implicit heat conduction](@ref snow-implicit-heat-conduction)), while vegetation, surface hydrology, and the surface energy balance remain explicit and are integrated with an explicit integrator (by default `ForwardEuler`) at the same step. Value boundary conditions on `temperature` or `pressure_head` (e.g. [`PrescribedSurfaceTemperature`](@ref)) currently require an explicit timestepper instead (see [Limitations](@ref imex-limitations)).
+`IMEX(ForwardEuler(NF; Δt), BackwardEuler(NF))` is the default timestepper, with `Δt = 3600`, of [`LandModel`](@ref) and of [`SoilModel`](@ref) with Richards-equation water flow. Under `IMEX`, the snow meltwater drainage and the basal snow heat conduction of a `LandModel` are implicit as well (see [Implicit meltwater drainage](@ref) and [Implicit heat conduction](@ref snow-implicit-heat-conduction)), while vegetation, surface hydrology, and the surface energy balance remain explicit and are integrated with an explicit integrator (by default `ForwardEuler`) at the same step. Value boundary conditions on `temperature` or `pressure_head` (e.g. [`PrescribedSurfaceTemperature`](@ref)) currently require an explicit timestepper instead (see [Limitations](@ref imex-limitations)).
 
 With [`ForwardEuler`](@ref) as the explicit partner, an IMEX step costs one evaluation of the explicit right-hand side plus the implicit solve. [`Heun`](@ref) evaluates it twice and reduces the error of the explicitly integrated processes, but the splitting keeps the scheme first order overall. The sub-steppers are given in the order `IMEX(explicit, implicit)`, which is checked when the integrator is initialized. The `Δt` of the explicit partner is the default time step of the `IMEX`. The implicit sub-stepper is an [`AbstractTimeStepper`](@ref) whose behavior is further specialized by an [`AbstractImplicitSolver`](@ref):
 

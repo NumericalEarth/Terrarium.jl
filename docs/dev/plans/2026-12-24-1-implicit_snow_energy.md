@@ -1,6 +1,6 @@
 # Implicit snow heat conduction under IMEX
 
-> Status: **in progress**. Phases 1 and 2 (`BlockOperator` and the implicit snow heat conduction, with revisions 2 to 4) are implemented and approved; Phase 3 (ERA5-Land check and default step) is in progress.
+> Status: **completed**. Phases 1 to 3 (`BlockOperator`, the implicit snow heat conduction with revisions 2 to 4, and the ERA5-Land check with the default `LandModel` step of 3600 s) are implemented and reviewed.
 
 Date of initial draft: 2026-12-24
 
@@ -213,6 +213,9 @@ No new kernels are needed for the block itself: the block logic is host-side dis
 - `cell_diffusion_timescale(state, grid, snow, constants, timestepper)` returns `Inf` when `snow_energy` is implicit.
 - The default `Δt` of `LandModel` becomes 3600 s if the ERA5-Land check (see Testing and verification) is stable at that step, and 1800 s otherwise (decision 3).
   The comments at `default_timestepper(::Type{<:LandModel}, NF)` and the docs are updated accordingly.
+  Implemented in Phase 3: the check is stable at 3600 s, so the default is `IMEX(ForwardEuler(NF; Δt = 3600), BackwardEuler(NF))`.
+  Tests that pinned the previous default of 900 s use the new default instead (reviewer instruction, Phase 3): the default-timestepper test in `test/timestepping/imex.jl`, the implicit drainage test in `test/coupled_models/land_model_tests.jl`, and the idealized melt column test in `test/snow/snow_melt_tests.jl` (`Δt = default_dt(integrator)`).
+  The thin-pack melt-out test runs at 1800 s with a TODO (reviewer instruction): at 3600 s, the melt-out surplus of the last step leaves 1.53 % of the initial latent heat in the vanishing pack, above the 1 % bound of the test.
 
 ## Testing and verification
 
@@ -241,8 +244,18 @@ Snow unit tests (`test/snow/snow_energy_tests.jl`, new testset for the implicit 
 - agreement with the explicit scheme: IMEX at 60 s versus `ForwardEuler` at 60 s over a few days, and convergence toward that reference as `Δt` decreases from 3 h to 60 s.
 
 The bare-ground-with-snow ERA5-Land check of revision 21 of the IMEX plan, at 900 s, 1800 s, 3600 s, and 3 h against IMEX at 60 s (minimum snow temperatures, hourly RMS snow temperature, final SWE, hourly RMS ground heat flux at all snow sites).
-The script of that check is not in the repository; it needs to be located or rewritten (flagged; see Known limitations).
-As a longer job, it would be run as a Slurm job by the reviewer.
+The script of that check was not in the repository; Phase 3 rewrote it as `experiments/diagnostics/snow/run_era5_snow_timestep_check.jl` (one run per `Δt`), with `tabulate_era5_snow_timestep_check.jl` for the tables.
+Each run took under 2 minutes on the login node, so no Slurm job was needed.
+
+Phase 3 results (Phase 2 implementation, revision `54a71bcac`; outputs, logs, and tables in the main checkout's `scratch/era5_snow_timestep_check/`, with the tables in `era5_snow_timestep_check.md`):
+
+- Setup: `LandModel` without vegetation, `SingleLayerSnow`, 30 soil layers with `Δz_min` = 5 cm, `Float32`, hourly ERA5-Land forcing from 1 January 2024 for 31 days, at the nearest N72 land cells to 12 sites (9 with snow: Scandinavia, Alaska, W-Siberia, Yakutia, N-Canada, C-Europe, Mongolia, NE-US, and Tibet; 3 without: Sahara, Congo, and Amazon).
+  The site selection is ad hoc and not that of revision 21 of the IMEX plan, whose script was not found.
+- Outputs are recorded hourly after `update_state!`, so that the surface energy balance diagnostics (ground heat flux, skin temperature) belong to the recorded time and not to the start of the preceding step.
+- No run blew up, and no run alternates step to step (the alternation rate of the ground heat flux changes by at most +0.06 from the 60 s reference).
+- At 3600 s, the minimum snow temperature is within 0.9 K of the reference at all snow sites, the hourly RMS snow temperature error is 0.38–2.0 K (largest at Mongolia and Tibet), and the final SWE is within 0.2 mm.
+- At 3600 s, the hourly RMS ground heat flux error is 0.4–13.7 W/m² at the snow sites (Tibet 13.7, Mongolia 7.7), and 9.9, 29.3, and 47.2 W/m² at Amazon, Sahara, and Congo, where the snow-free surface energy balance dominates.
+- At 3 h, the thin packs degrade: Tibet melts out (final SWE 0.06 mm against 3.94 mm), Mongolia ends at 3.85 mm against 6.22 mm, and the RMS snow temperature error reaches 8.6 K.
 
 Enzyme and Reactant: the change touches `src/solvers/` and snow kernels but not the extensions or their tests, so these suites are left to CI.
 New kernel functions use `ifelse`/`min` only and no throw paths.
@@ -253,7 +266,9 @@ New kernel functions use `ifelse`/`min` only and no throw paths.
 - `docs/src/running/time_stepping.md`: the list of implicitly routed variables (line 104 currently states that the snow energy always remains explicit), the default `LandModel` step (line 91), and the limitations.
 - `docs/src/processes/snow/snow_mass.md`: the implicit drainage as a member of the snow block, sweeping after the energy.
 - `docs/src/solvers/solvers.md`: `BlockOperator`, its `Picard` method, and the explicit stages passed to the hooks of block members.
-- `docs/src/models/land_model.md`: the solve order of the implicit split.
+- `docs/src/models/land_model.md`: the solve order of the implicit split and the default step.
+- `src/timesteppers/abstract_timestepper.jl` (docstring of `default_timestepper`): the default `LandModel` step.
+- `experiments/diagnostics/snow/README.md` and `experiments/README.md`: the ERA5-Land time step check.
 
 ## Known limitations
 
@@ -276,7 +291,6 @@ New kernel functions use `ifelse`/`min` only and no throw paths.
 - The two blow-ups are caused by the explicit ground heat flux of the snow-free surface into the uppermost soil cell, not by the snow scheme (session scratchpad `rev3_thin/trace.jl`, `trace.log`, `bare_soil.jl`, and `bare_soil.log`): the 1 mm pack covers 2.5 % of the cell, and the top soil cell temperature alternates (+62, −485, +361 °C) with the snow temperature following through the basal flux.
   A `LandModel` without snow (`snow = nothing`), and one with snow but `W₀ = 0`, show the identical alternation at 12 h (+64, −524, +395, −789 °C under the strong warm forcing), and swings of +13 to −27 °C at 6 h under the diurnal forcing.
   This branch changes no soil or surface energy balance code, so the limit is that of the base revision; removing it requires the implicit treatment of the ground heat flux ([#247](https://github.com/NumericalEarth/Terrarium.jl/issues/247); see Future work), which is outside the scope of this plan.
-- The ERA5-Land check script of revision 21 of the IMEX plan is not available in the repository (needs verification of its location).
 
 ## Future work
 
@@ -393,3 +407,12 @@ New kernel functions use `ifelse`/`min` only and no throw paths.
 
 > Revision 4 implementation notes (2026-12-25, Claude Opus 5.5):
 > The full test suite passes on Julia 1.13.4 (3 broken tests in the surface energy balance, as on the base revision); Phase 2 is approved.
+
+> You should leave the current examples and tests at the new default unless the time step is being explicitly set for reasons documented in the code
+
+> Change that test to 1800 s with a TODO comment explaining that it currently fails at the default
+
+> Phase 3 implementation notes (2026-12-26, Claude Opus 5.5). Reviewed 2026-12-26:
+> The ERA5-Land check is stable at 3600 s (Testing and verification), so the default `LandModel` step is 3600 s (decision 3).
+> Tests that pinned the previous default of 900 s use the new default, except the thin-pack melt-out test, which runs at 1800 s with a TODO (section 4).
+> The full test suite passes on Julia 1.13.4 (3 broken tests in the surface energy balance, as on the base revision).
