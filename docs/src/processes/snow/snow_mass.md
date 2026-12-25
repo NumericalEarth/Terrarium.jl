@@ -46,10 +46,12 @@ The storage limit bounds the outflow by the stored excess liquid water over ``\t
 zero-enthalpy reference of the closure (liquid water at 0 °C), the drained ice then leaves its latent deficit in the
 remaining pack, which cools far below the air temperature. Under an [`IMEX`](@ref) timestepper, `snow_water_equivalent`
 is therefore integrated implicitly (see [Implicit-explicit time stepping](@ref)), and the drainage is excluded from its
-explicit tendency.
+explicit tendency. The snow variables share one timestepping class (see [`timestepping`](@ref timestepping(::AbstractTimeStepper, ::Any, ::AbstractSnow))), so the snow
+energy is then implicit as well (see [Implicit heat conduction](@ref snow-implicit-heat-conduction)).
 
 Drainage changes neither the snow energy ``\bar{U}`` nor the ice content ``W_i = (1 - \theta_\text{liq}) W = -\bar{U} / (\rho_w L_f)``.
-With ``W^+`` and ``\bar{U}^+`` from the explicit stage (snowfall, rain, and sublimation), the backward Euler step of the
+With ``W^+`` from the explicit stage (snowfall, rain, and sublimation) and the snow energy ``\bar{U}^{n+1}``, solved
+implicitly before the drainage, the backward Euler step of the
 drainage is a scalar equation per column, written in the liquid fraction ``\theta`` via ``W = W_i / (1 - \theta)``:
 ```math
 G(\theta) = \frac{W_i}{1 - \theta} + \Delta t\, M_r\!\left(\theta, \frac{W_i}{1 - \theta}\right) - W^+ = 0.
@@ -64,15 +66,17 @@ and setting the linearization to zero gives the next iterate as the solution of 
 G'(\theta^m)\, \theta^{m+1} = G'(\theta^m)\, \theta^m - G(\theta^m)\,,
 ```
 whose diagonal ``G'(\theta^m)`` and right-hand side are assembled by [`linearize!`](@ref).
+The linearization point is the liquid fraction ``1 - W_i / W^m`` of the current iterate, bounded to ``[0, \theta^+]``, with ``\theta^+ = 1 - W_i / W^+``.
 ``G`` is increasing, and convex on each branch of the outflow (the Darcy rate and the storage limit), so the Newton
 steps approach the root from above within a branch.
 A step across the switch between the branches may undershoot the root, so the liquid fraction is bounded below by
 ``\min(L_c, \theta^+)``: no iterate drains ice or capillary water, or more than the explicit stage holds.
 The system of each iteration is solved by a [`DiagonalOperator`](@ref) for `snow_liquid_fraction`, which is a member of
 the [`BlockOperator`](@ref) of the implicitly integrated snow variables, so its hooks receive the explicit stages of all
-of them (``W^+`` is the stage of `snow_water_equivalent`). A fully liquid pack
+of them (``W^+`` is the stage of `snow_water_equivalent`); the drainage is swept after the implicit snow energy. A fully liquid pack
 (``W_i = 0``) drains at ``\min(K_\text{sat}, (1 - L_c) W / \tau_m)``, so its step takes the exact solution
 ``\max(W^+ - \Delta t\, K_\text{sat}, W^+ / (1 + \Delta t\, (1 - L_c) / \tau_m))``.
+A pack counts as having ice only if ``\theta^+ < 1`` after rounding: when ``W_i / W^+`` falls below the resolution of the number format (about ``6 \times 10^{-8}`` in `Float32`, as a trace pack melts out), ``\theta^+`` rounds to one and the update ``W = W_i / (1 - \theta)`` would divide by zero, so such a pack takes the fully liquid solution.
 
 The drainage of each step is stored in the auxiliary variable `meltwater_flux`, which the surface hydrology of a
 [`LandModel`](@ref) reads as the meltwater input to the soil in the following step. Snow and soil water are thus
@@ -98,6 +102,8 @@ compute_implicit_snow_water_update!
 ## Tendencies
 
 ```@docs; canonical = false
+timestepping(::AbstractTimeStepper, ::Any, ::AbstractSnow)
+
 compute_snow_water_tendency
 
 compute_snow_tendencies!
