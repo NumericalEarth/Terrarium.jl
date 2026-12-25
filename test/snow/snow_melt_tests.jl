@@ -41,9 +41,10 @@ end
 
 value(field) = field[1, 1, end]
 
-# Integrate `nsteps` steps of length `Δt` and record, per step, the fluxes applied by the step (read after
-# `update_state!`, which recomputes all auxiliaries from the prognostic state the step starts from, as in the
-# column energy closure test of `land_model_tests.jl`) and the snow state after the step.
+# Integrate `nsteps` steps of length `Δt` and record, per step, the fluxes of the step (read after `update_state!`,
+# which recomputes all auxiliaries from the prognostic state the step starts from, as in the column energy closure
+# test of `land_model_tests.jl`), the snow state after the step, and the snow heat fluxes after the step (the basal
+# flux applied by the implicit snow heat conduction, and the explicit snow-top flux, which the step leaves unchanged).
 function record_melt!(integrator, land, nsteps; Δt = 900.0)
     state = integrator.state
     names = (
@@ -54,7 +55,8 @@ function record_melt!(integrator, land, nsteps; Δt = 900.0)
     snow_skin_temperature = zeros(nsteps)
     # surface-melt energy flux of the snow-covered tile, per unit snow-covered area
     snow_melt_energy_flux = zeros(nsteps)
-    names_after = (:snow_water_equivalent, :snow_energy, :snow_liquid_fraction, :meltwater_flux)
+    # the basal heat flux applied by the implicit snow heat conduction is stored by the step
+    names_after = (:snow_water_equivalent, :snow_energy, :snow_liquid_fraction, :meltwater_flux, :snow_surface_heat_flux, :snow_basal_heat_flux)
     after = NamedTuple{names_after}(ntuple(_ -> zeros(nsteps), length(names_after)))
     # drainage of the initial state, which the surface hydrology receives in the first step
     update_state!(integrator)
@@ -141,10 +143,11 @@ cold_content(land, U₀, W₀) = -land.constants.material.density_water * land.c
     @test melt_rate_dark > melt_rate
 
     # Snowpack energy: the change over the run equals the time-integrated grid-cell fluxes through the top
-    # (f·Q_top, positive upward) and the base (f·Q_base) and the sublimation correction ρ_w·L_sl·E_subl, all
-    # applied while the pack exists; the precipitation term is zero without precipitation.
+    # (f·Q_top, positive upward, explicit) and the base (f·Q_base, applied by the implicit heat conduction) and the
+    # sublimation correction ρ_w·L_sl·E_subl, all applied while the pack exists; the precipitation term is zero
+    # without precipitation.
     snow_present = before.snow_water_equivalent .> 0
-    flux_integral = Δt * sum((before.snow_basal_heat_flux .- before.snow_surface_heat_flux .+ ρ_w * L_sl .* before.sublimation) .* snow_present)
+    flux_integral = Δt * sum((after.snow_basal_heat_flux .- after.snow_surface_heat_flux .+ ρ_w * L_sl .* before.sublimation) .* snow_present)
     ΔU = after.snow_energy[end] - U₀
     @test ΔU ≈ flux_integral rtol = 1.0e-9
 
@@ -192,6 +195,6 @@ end
     @test after.snow_energy[end] ≈ U_excess rtol = 0.01
     # the snowpack energy budget still closes through the melt-out
     snow_present = before.snow_water_equivalent .> 0
-    flux_integral = Δt * sum((before.snow_basal_heat_flux .- before.snow_surface_heat_flux .+ ρ_w * L_sl .* before.sublimation) .* snow_present)
+    flux_integral = Δt * sum((after.snow_basal_heat_flux .- after.snow_surface_heat_flux .+ ρ_w * L_sl .* before.sublimation) .* snow_present)
     @test after.snow_energy[end] - U₀ ≈ flux_integral rtol = 1.0e-9
 end

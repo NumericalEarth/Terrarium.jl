@@ -11,19 +11,19 @@ dW_snow/dt = S + R_snow − M − E_subl
 ```
 where `S` is snowfall, `R_snow = f_snow · rainfall` the rain intercepted by the snow-covered fraction,
 `M` the Darcy meltwater outflow (see [`snow_meltwater_flux`](@ref)), and `E_subl` the sublimation rate.
-`M` is omitted under implicit integration of `snow_water_equivalent`, where the implicit step drains the
+`M` is omitted under implicit integration of the snow (`timestepping`), where the implicit step drains the
 meltwater.
 """
 @propagate_inbounds function compute_snow_water_tendency(
         i, j, grid, fields,
         snow::SingleLayerSnow{NF},
         atmos::AbstractAtmosphere,
-        water_timestepping::Timestepping = Explicit()
+        timestepping::Timestepping
     ) where {NF}
     f_snow = snow_cover_fraction(i, j, grid, fields, snow)
     # TODO: account for canopy interception
     S = snowfall(i, j, grid, fields, atmos)
-    M = explicit_meltwater_flux(i, j, grid, fields, snow, water_timestepping)
+    M = explicit_meltwater_flux(i, j, grid, fields, snow, timestepping)
     R = rainfall(i, j, grid, fields, atmos)
     R_snow = f_snow * R
     E_subl = fields.sublimation[i, j]

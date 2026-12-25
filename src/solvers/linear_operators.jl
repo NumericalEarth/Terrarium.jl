@@ -19,8 +19,8 @@ Composite [`AbstractLinearOperator`](@ref) for operator splitting: `operators` h
 operators keyed by prognostic variable name, in solve order. The model sets this order in
 [`implicit_operator`](@ref); e.g. [`SoilModel`](@ref) and [`LandModel`](@ref) solve
 `saturation_water_ice` before `internal_energy`. Solvers apply their single-variable iteration to each
-component in turn (see [`Picard`](@ref)). A component may also be a [`BlockOperator`](@ref) of variables that
-are iterated together, keyed by a group name instead of a variable name. Not exported.
+component in turn (see [`Picard`](@ref)). A component may also be a [`BlockOperator`](@ref), keyed by a
+group name. Not exported.
 
 ```jldoctest
 julia> grid = ColumnGrid(CPU(), Float64, UniformSpacing(Δz = 0.1, N = 4));
@@ -42,14 +42,8 @@ end
 """
     $TYPEDEF
 
-Composite [`AbstractLinearOperator`](@ref) for variables that a process solves together: `operators` holds
-per-variable operators keyed by prognostic variable name, in sweep order. Unlike the components of a
-[`SplitOperator`](@ref), which are solved one after another, the variables of a block are iterated together:
-the solver forms the explicit stages of all of them before any is solved, and each iteration sweeps the
-process hooks over the variables in order (block Gauss–Seidel, see [`Picard`](@ref)). The hooks of a block
-member receive the `NamedTuple` of the explicit stages of all variables of the block, so that each variable
-can read the explicit stage of the others. A block can be a component of a `SplitOperator`, keyed by a
-group name. Not exported.
+Composite [`AbstractLinearOperator`](@ref) of variables that are iterated together, with per-variable
+`operators` keyed by prognostic variable name in sweep order (see [Block operators](@ref)). Not exported.
 
 ```jldoctest
 julia> grid = ColumnGrid(CPU(), Float64, UniformSpacing(Δz = 0.1, N = 4));

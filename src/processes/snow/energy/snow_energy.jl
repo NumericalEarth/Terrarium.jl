@@ -79,6 +79,8 @@ Note that no explicit *meltwater* energy term appears because meltwater drains a
 which is the zero-enthalpy reference (`U = 0`) of the `FreeWater` closure, so it carries no enthalpy
 out of the snowpack.
 
+`Q_base` is omitted under implicit integration of the snow (see [`timestepping`](@ref timestepping(::AbstractTimeStepper, ::Any, ::AbstractSnow))).
+
 The conductive/sublimation terms `Q_base - Q_top + Q_subl` are gated to zero when the pack is empty at
 the *start* of the step (`W == 0`), since they are otherwise evaluated against a degenerate zero-depth
 layer (`Q_top`/`Q_base` conduction targets floored at `min_conduction_thickness`, giving an arbitrarily
@@ -94,7 +96,8 @@ fully melted, triggering spurious immediate Darcy drainage regardless of how col
         i, j, grid, fields,
         snow::SingleLayerSnow,
         atmos::AbstractAtmosphere,
-        constants::PhysicalConstants
+        constants::PhysicalConstants,
+        timestepping::Timestepping
     )
     ρ_w = constants.material.density_water
     L_sl = constants.thermodynamics.latent_heat_fusion
@@ -109,9 +112,15 @@ fully melted, triggering spurious immediate Darcy drainage regardless of how col
     R_snow = f_snow * R
     Q_prcp = compute_snow_precip_heat_flux(snow, constants, P_s, R_snow, T_air)
     Q_subl = ρ_w * L_sl * E_subl # correction to account for enthalpy of lost ice
-    dUdt = (Q_base - Q_top + Q_subl) * (W > 0) + Q_prcp
+    Q_cond = explicit_snow_conduction(Q_base, Q_top, timestepping)
+    dUdt = (Q_cond + Q_subl) * (W > 0) + Q_prcp
     return dUdt
 end
+
+# Conductive fluxes in the explicit tendency: under implicit integration, the implicit step conducts the basal
+# flux, and the snow-top flux of the surface energy balance stays explicit.
+@inline explicit_snow_conduction(Q_base, Q_top, ::Explicit) = Q_base - Q_top
+@inline explicit_snow_conduction(Q_base, Q_top, ::Implicit) = -Q_top
 
 # Helper functions
 

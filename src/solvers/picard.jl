@@ -60,7 +60,7 @@ end
 Solve the implicit system of a [`SplitOperator`](@ref) with the [`Picard`](@ref) `solver` by operator
 splitting: the single-variable method below is applied to each component of `operator` in order, with
 the [`ImplicitSolverWorkspace`](@ref) of that variable from `workspaces`, and the block method to each
-[`BlockOperator`](@ref) component, with the workspaces of the variables of the block. Each variable is solved
+[`BlockOperator`](@ref) component. Each variable is solved
 at the latest state of the variables solved before it and the initial iterate of those after it, and forms
 its explicit stage from its current field, as in a sequential split.
 """
@@ -85,15 +85,9 @@ end
 """
     $TYPEDSIGNATURES
 
-Solve the implicit system of the variables of a [`BlockOperator`](@ref) with the [`Picard`](@ref) `solver`,
-iterating the variables together. On entry, the prognostic fields in `state` hold the initial iterates `u⁰`
-and the `explicit_stage` of each [`ImplicitSolverWorkspace`](@ref) in `workspaces` holds `Δt G_exp` of its
-variable. The step first forms `u⁺ = u⁰ + Δt G_exp` of every variable of the block, so that the hooks of
-each variable can read the explicit stages of all of them. Each of the `solver.iterations` iterations is
-then a sweep over the variables in the order of `operator` (block Gauss–Seidel), calling the four hooks of
-each variable as in the single-variable method, with the `NamedTuple` of the explicit stages of the block in
-place of a single explicit stage, and `final = true` in the last sweep only. Each variable therefore sees the
-latest iterate of the variables before it in the sweep.
+Solve the implicit system of a [`BlockOperator`](@ref) with the [`Picard`](@ref) `solver` by block
+Gauss–Seidel sweeps over its variables, with the [`ImplicitSolverWorkspace`](@ref)s of its variables in
+`workspaces` (see [Block operators](@ref)).
 """
 function implicit_step!(solver::Picard, operator::BlockOperator, workspaces::NamedTuple, state, model::AbstractModel, Δt)
     # explicit stages u⁺ = u⁰ + Δt G_exp of all variables of the block, before any of them is solved

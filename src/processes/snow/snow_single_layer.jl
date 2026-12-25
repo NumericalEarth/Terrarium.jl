@@ -114,20 +114,19 @@ variables(snow::SingleLayerSnow) = (
     $TYPEDSIGNATURES
 
 Diagnose the snow geometric properties (`snow_depth`, `snow_cover_fraction`) from the current snow water
-equivalent and bulk density, and the `meltwater_flux` from the liquid fraction if `snow_water_equivalent` is
-integrated explicitly by `timestepper`. Under implicit integration, `meltwater_flux` holds the drainage of
-the last implicit step instead (see [`implicit_update!`](@ref)).
+equivalent and bulk density, and the `meltwater_flux` from the liquid fraction if the snow is integrated
+explicitly (`timestepping`, see [`timestepping`](@ref timestepping(::AbstractTimeStepper, ::Any, ::AbstractSnow))). Under implicit integration, `meltwater_flux` holds
+the drainage of the last implicit step instead (see [`implicit_update!`](@ref)).
 """
 function compute_auxiliary!(
         state, grid,
         snow::SingleLayerSnow,
         constants::PhysicalConstants,
-        timestepper::Optional{AbstractTimeStepper} = nothing
+        timestepping::Timestepping = Explicit()
     )
-    water_timestepping = timestepping(timestepper, state, Val(:snow_water_equivalent))
     out = auxiliary_fields(state, snow)
     fields = get_fields(state, snow; except = out)
-    launch!(grid, XY, compute_auxiliary_kernel!, out, fields, snow, constants, water_timestepping)
+    launch!(grid, XY, compute_auxiliary_kernel!, out, fields, snow, constants, timestepping)
     return nothing
 end
 
@@ -136,22 +135,36 @@ end
 
 Compute the snow water-equivalent and depth-integrated energy tendencies (see [`compute_snow_tendencies!`](@ref)),
 driven by the atmospheric precipitation inputs and the prescribed surface/basal heat fluxes and
-sublimation. The meltwater outflow is omitted if `snow_water_equivalent` is integrated implicitly by
-`timestepper`.
+sublimation. The meltwater outflow and the basal heat flux are omitted if the snow is integrated implicitly
+(`timestepping`, see [`timestepping`](@ref timestepping(::AbstractTimeStepper, ::Any, ::AbstractSnow))).
 """
 function compute_tendencies!(
         state, grid,
         snow::SingleLayerSnow,
         constants::PhysicalConstants,
         atmos::AbstractAtmosphere,
-        timestepper::Optional{AbstractTimeStepper} = nothing
+        timestepping::Timestepping = Explicit()
     )
-    water_timestepping = timestepping(timestepper, state, Val(:snow_water_equivalent))
     tendencies = tendency_fields(state, snow)
     fields = get_fields(state, snow, atmos)
-    launch!(grid, XY, compute_tendencies_kernel!, tendencies, fields, snow, atmos, constants, water_timestepping)
+    launch!(grid, XY, compute_tendencies_kernel!, tendencies, fields, snow, atmos, constants, timestepping)
     return nothing
 end
+
+"""
+    $TYPEDSIGNATURES
+
+Return the common `Timestepping` class of the `snow` variables `snow_water_equivalent` and `snow_energy`
+under `timestepper`, or `Explicit()` without snow. Throws an `AssertionError` if they differ.
+"""
+function timestepping(timestepper::AbstractTimeStepper, state, snow::AbstractSnow)
+    water_timestepping = timestepping(timestepper, state, Val(:snow_water_equivalent))
+    energy_timestepping = timestepping(timestepper, state, Val(:snow_energy))
+    @assert water_timestepping == energy_timestepping "snow energy and water timestepping must match: $(water_timestepping) != $(energy_timestepping)"
+    return energy_timestepping
+end
+
+timestepping(timestepper::AbstractTimeStepper, state, ::Nothing) = Explicit()
 
 # Kernel functions
 
@@ -159,37 +172,39 @@ end
     $TYPEDSIGNATURES
 
 Accumulate the snow water-equivalent and depth-integrated energy tendencies at grid cell `i, j` from the
-mass and energy balances (see [`compute_snow_water_tendency`](@ref) and [`compute_snow_energy_tendency`](@ref)).
+mass and energy balances (see [`compute_snow_water_tendency`](@ref) and [`compute_snow_energy_tendency`](@ref)),
+given the common `Timestepping` class of the snow variables (see [`timestepping`](@ref timestepping(::AbstractTimeStepper, ::Any, ::AbstractSnow))).
 """
 @propagate_inbounds function compute_snow_tendencies!(
         tendencies, i, j, grid, fields,
         snow::SingleLayerSnow,
         atmos::AbstractAtmosphere,
         constants::PhysicalConstants,
-        water_timestepping::Timestepping = Explicit()
+        timestepping::Timestepping
     )
-    tendencies.snow_water_equivalent[i, j, end] += compute_snow_water_tendency(i, j, grid, fields, snow, atmos, water_timestepping)
-    tendencies.snow_energy[i, j, end] += compute_snow_energy_tendency(i, j, grid, fields, snow, atmos, constants)
+    tendencies.snow_water_equivalent[i, j, end] += compute_snow_water_tendency(i, j, grid, fields, snow, atmos, timestepping)
+    tendencies.snow_energy[i, j, end] += compute_snow_energy_tendency(i, j, grid, fields, snow, atmos, constants, timestepping)
     return nothing
 end
+
 """
     $TYPEDSIGNATURES
 
 Compute the snow depth and cover fraction at grid cell `i, j`, and the meltwater outflow if
-`snow_water_equivalent` is integrated explicitly (see [`compute_meltwater_flux!`](@ref)).
+the snow variables are integrated explicitly (see [`compute_meltwater_flux!`](@ref)).
 """
 @propagate_inbounds function compute_snow_properties!(
         out, i, j, grid, fields,
         snow::SingleLayerSnow,
         constants::PhysicalConstants,
-        water_timestepping::Timestepping = Explicit()
+        timestepping::Timestepping
     )
     W_snow = fields.snow_water_equivalent[i, j]
     ρ_w = constants.material.density_water
     ρ_snow = compute_snow_density(i, j, grid, fields, snow.density)
     out.snow_depth[i, j, end] = compute_snow_depth(snow, W_snow, ρ_snow, ρ_w)
     out.snow_cover_fraction[i, j, end] = compute_snow_cover_fraction(snow.cover, W_snow)
-    compute_meltwater_flux!(out, i, j, grid, fields, snow, water_timestepping)
+    compute_meltwater_flux!(out, i, j, grid, fields, snow, timestepping)
     return nothing
 end
 
@@ -198,7 +213,7 @@ end
 
 Store the storage-limited Darcy-type meltwater outflow `M_r` (m/s SWE) at grid cell `i, j` in
 `meltwater_flux`, evaluated at the diagnosed liquid water fraction and the snow water equivalent of the pack
-(see [`compute_meltwater_outflow`](@ref)). A no-op under implicit integration of `snow_water_equivalent`,
+(see [`compute_meltwater_outflow`](@ref)). A no-op under implicit integration of the snow,
 where the implicit step sets it.
 """
 @propagate_inbounds function compute_meltwater_flux!(out, i, j, grid, fields, snow::SingleLayerSnow, ::Explicit)

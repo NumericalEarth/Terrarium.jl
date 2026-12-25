@@ -242,10 +242,11 @@ end
         model, integrator = melting_pack(Float64; W = 0.02, W_i = 0.01)
         state = integrator.state
         @test timestepping(state, Val(:snow_water_equivalent)) === Implicit()
-        @test timestepping(state, Val(:snow_energy)) === Terrarium.Explicit()
+        @test timestepping(state, Val(:snow_energy)) === Implicit()
         operator = state.timestepper_cache.implicit.operator
         @test operator isa SplitOperator
         @test operator.operators.snow isa Terrarium.BlockOperator
+        @test keys(operator.operators.snow.operators) == (:snow_energy, :snow_water_equivalent)
         @test operator.operators.snow.operators.snow_water_equivalent isa DiagonalOperator
         @test state.timestepper_cache.implicit.workspaces.snow_water_equivalent.iteration == Iteration(:snow_water_equivalent; target = :snow_liquid_fraction)
     end

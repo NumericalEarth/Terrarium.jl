@@ -6,7 +6,7 @@ using Terrarium: AbstractGrid, AbstractIMEX, AbstractTimeStepper, AbstractVariab
 module IMEXTestTypes
 
     using Terrarium
-    using Terrarium: AbstractGrid, AbstractIMEX, AbstractTimeStepper, AbstractVariable, Implicit, prognostic, XY
+    using Terrarium: AbstractGrid, AbstractIMEX, AbstractTimeStepper, AbstractVariable, Explicit, Implicit, prognostic, XY
 
     # A mock implicit timestepper used only to verify IMEX routing. Its update is deliberately distinct
     # from forward Euler (u += 2·∂u∂t·Δt) so we can tell which sub-stepper integrated which variable.
@@ -103,6 +103,12 @@ module IMEXTestTypes
     end
 
     Terrarium.timestepping(::AbstractVariable{:b}, ::LinearModel, ::AbstractIMEX) = Implicit()
+
+    # A timestepper that routes the two snow variables to different classes, which the snow rejects.
+    struct MismatchedSnowStepper{NF} <: AbstractTimeStepper{NF} end
+
+    Terrarium.timestepping(::MismatchedSnowStepper) = Explicit()
+    Terrarium.timestepping(::MismatchedSnowStepper, ::Terrarium.StateVariables, ::Val{:snow_energy}) = Implicit()
 end
 
 @testset "Single timestepper integrates all prognostic variables" begin
@@ -384,25 +390,40 @@ end
     end
 end
 
-@testset "LandModel routes the snow meltwater drainage implicitly under IMEX" begin
+@testset "LandModel routes the snow heat conduction and meltwater drainage implicitly under IMEX" begin
     grid = ColumnGrid(CPU(), Float64, UniformSpacing(Δz = 0.1, N = 10))
     soil = SoilEnergyWaterCarbon(Float64; hydrology = SoilHydrology(Float64, NoFlow()))
     integrator = initialize(LandModel(grid; soil, vegetation = nothing))
     state = integrator.state
     @test timestepping(state, Val(:snow_water_equivalent)) === Implicit()
-    @test timestepping(state, Val(:snow_energy)) === Explicit()
-    # one `SplitOperator` with the soil operators followed by the snow block
+    @test timestepping(state, Val(:snow_energy)) === Implicit()
+    # one `SplitOperator` with the snow block (energy before drainage) followed by the soil operators
     operator = state.timestepper_cache.implicit.operator
     operators = operator.operators
-    @test keys(operators) == (:internal_energy, :snow)
+    @test keys(operators) == (:snow, :internal_energy)
     @test operators.internal_energy isa TridiagonalOperator
     @test operators.snow isa Terrarium.BlockOperator
-    @test keys(operators.snow.operators) == (:snow_water_equivalent,)
+    @test keys(operators.snow.operators) == (:snow_energy, :snow_water_equivalent)
+    @test operators.snow.operators.snow_energy isa DiagonalOperator
     @test operators.snow.operators.snow_water_equivalent isa DiagonalOperator
-    @test Terrarium.split_variable_names(operator) == (:internal_energy, :snow_water_equivalent)
-    # the drainage is linearized in the liquid fraction
+    @test Terrarium.split_variable_names(operator) == (:snow_energy, :snow_water_equivalent, :internal_energy)
+    # the heat conduction is solved in the snow temperature and the drainage in the liquid fraction
+    @test state.timestepper_cache.implicit.workspaces.snow_energy.iteration ==
+        Terrarium.Iteration(:snow_energy; target = :snow_temperature)
     @test state.timestepper_cache.implicit.workspaces.snow_water_equivalent.iteration ==
         Terrarium.Iteration(:snow_water_equivalent; target = :snow_liquid_fraction)
+    # implicit snow and soil heat conduction impose no diffusive time step restriction
+    @test isinf(Terrarium.cell_diffusion_timescale(integrator))
+    # a standalone snow model integrates both snow variables implicitly, as one block
+    snow_integrator = initialize(SnowModel(grid; timestepper = IMEX(ForwardEuler(Float64), BackwardEuler(Float64))))
+    @test timestepping(snow_integrator.state, Val(:snow_energy)) === Implicit()
+    @test Terrarium.split_variable_names(snow_integrator.state.timestepper_cache.implicit.operator) == (:snow_energy, :snow_water_equivalent)
+    # the snow variables share one timestepping class
+    land = integrator.model
+    @test timestepping(land.timestepper, state, land.snow) === Implicit()
+    @test timestepping(ForwardEuler(Float64), state, land.snow) === Explicit()
+    @test timestepping(land.timestepper, state, nothing) === Explicit()
+    @test_throws AssertionError timestepping(IMEXTestTypes.MismatchedSnowStepper{Float64}(), state, land.snow)
     # without snow, only the soil is implicit
     integrator = initialize(LandModel(grid; soil, vegetation = nothing, snow = nothing))
     @test keys(integrator.state.timestepper_cache.implicit.operator.operators) == (:internal_energy,)

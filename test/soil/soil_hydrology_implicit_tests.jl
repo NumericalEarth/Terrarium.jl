@@ -389,10 +389,15 @@ end
             S⁰ = interior(state.surface_excess_water)[1, 1, 1]
             E⁰ = sum(interior(state.internal_energy)[1, 1, :] .* Δz)
             T_top = interior(state.temperature)[1, 1, end]
+            # soil-top heat flux of the explicit tendency at tⁿ
+            update_state!(integrator.state, integrator.model, integrator.inputs; compute_tendencies = true)
+            Q_soil⁰ = interior(state.soil_heat_flux)[1, 1, end]
             timestep!(integrator, Δt)
             # the implicit interior fluxes cancel, so the column changes by Δt times the explicit tendencies at tⁿ,
-            # minus the excess water routed to the surface pool and its heat, at the temperature of the top cell at tⁿ
-            G_energy = sum(interior(state.tendencies.internal_energy)[1, 1, :] .* Δz)
+            # minus the excess water routed to the surface pool and its heat, at the temperature of the top cell at tⁿ,
+            # and, with snow, minus the correction of the soil-top flux for the snow basal flux of the implicit snow step
+            ΔQ_soil = interior(state.soil_heat_flux)[1, 1, end] - Q_soil⁰
+            G_energy = sum(interior(state.tendencies.internal_energy)[1, 1, :] .* Δz) - ΔQ_soil
             G_soil = sum(φ .* interior(state.tendencies.saturation_water_ice)[1, 1, :] .* Δz)
             G_pool = interior(state.tendencies.surface_excess_water)[1, 1, 1]
             routed = interior(state.surface_excess_water)[1, 1, 1] - S⁰ - Δt * G_pool
