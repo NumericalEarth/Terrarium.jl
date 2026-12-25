@@ -192,8 +192,8 @@ end
 # Time stepping
 
 # IMEX by default: implicit soil heat conduction, Richards flow, snow meltwater drainage, and snow heat conduction,
-# explicit everything else, Δt = 15 min (to be revised by the ERA5-Land check of the implicit snow heat conduction).
-default_timestepper(::Type{<:LandModel}, ::Type{NF}) where {NF} = IMEX(ForwardEuler(NF; Δt = 900), BackwardEuler(NF))
+# explicit everything else, Δt = 1 h.
+default_timestepper(::Type{<:LandModel}, ::Type{NF}) where {NF} = IMEX(ForwardEuler(NF; Δt = 3600), BackwardEuler(NF))
 
 # Under an IMEX timestepper, soil heat conduction is implicit by default, and so is soil water flow if it
 # follows the Richards equation (see `default_timestepping`).

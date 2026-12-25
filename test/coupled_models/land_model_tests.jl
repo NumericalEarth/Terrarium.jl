@@ -167,13 +167,15 @@ end
     @test all(isapprox.(surface_input(state), M_r; rtol = 1.0e-6))
 
     # implicit: the drainage of the last implicit step, which the surface hydrology receives in the next step
-    land, integrator = melting_land(IMEX(ForwardEuler(eltype(grid); Δt = 900), BackwardEuler(eltype(grid))))
+    land, integrator = melting_land(Terrarium.default_timestepper(LandModel, eltype(grid)))
+    @test get_timestepper(land) isa IMEX
     state = integrator.state
     W⁰ = state.snow_water_equivalent[1, 1, 1]
+    Δt = default_dt(integrator)
     timestep!(integrator)
     M = Array(interior(state.meltwater_flux))
     @test all(M .> 0)
-    @test all(M .* 900 .<= W⁰)                # drains no more than the pack holds
+    @test all(M .* Δt .<= W⁰)                # drains no more than the pack holds
     @test all(isapprox.(surface_input(state), M; rtol = 1.0e-6))
 end
 

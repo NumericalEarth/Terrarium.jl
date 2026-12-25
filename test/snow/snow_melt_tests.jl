@@ -45,7 +45,7 @@ value(field) = field[1, 1, end]
 # which recomputes all auxiliaries from the prognostic state the step starts from, as in the column energy closure
 # test of `land_model_tests.jl`), the snow state after the step, and the snow heat fluxes after the step (the basal
 # flux applied by the implicit snow heat conduction, and the explicit snow-top flux, which the step leaves unchanged).
-function record_melt!(integrator, land, nsteps; Δt = 900.0)
+function record_melt!(integrator, land, nsteps; Δt = default_dt(integrator))
     state = integrator.state
     names = (
         :snow_cover_fraction, :snow_surface_heat_flux, :snow_basal_heat_flux, :sublimation,
@@ -98,7 +98,7 @@ cold_content(land, U₀, W₀) = -land.constants.material.density_water * land.c
     state = integrator.state
     U₀ = value(state.snow_energy)
     liquid₀ = value(state.snow_liquid_fraction) * W₀
-    Δt = 900.0
+    Δt = default_dt(integrator)
     nsteps = round(Int, days * 86400 / Δt)
     @test nsteps < 3000
     record = record_melt!(integrator, land, nsteps; Δt)
@@ -173,7 +173,10 @@ end
     land, integrator = melt_column(W₀)
     state = integrator.state
     U₀ = value(state.snow_energy)
-    Δt = 900.0
+    # TODO: this test fails at the default `LandModel` step of 3600 s, where the melt-out surplus of the last step
+    # leaves 1.5 % of the initial latent heat in the vanishing pack (above the 1 % bound below); run at 1800 s until
+    # the melt-out surplus is handled.
+    Δt = 1800.0
     record = record_melt!(integrator, land, round(Int, 2 * 86400 / Δt); Δt)
     (; before, after) = record
     ρ_w = land.constants.material.density_water

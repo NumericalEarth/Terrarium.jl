@@ -379,7 +379,7 @@ end
     # Richards-equation hydrology is the default of `SoilHydrology`
     @test SoilHydrology(Float64).vertical_flow isa RichardsEq
     # soil and land models (with Richards hydrology by default) default to IMEX with the step taken from the explicit partner
-    for (model, Δt) in ((SoilModel(grid), 3600), (LandModel(grid), 900), (LandModel(grid; vegetation = nothing), 900))
+    for (model, Δt) in ((SoilModel(grid), 3600), (LandModel(grid), 3600), (LandModel(grid; vegetation = nothing), 3600))
         @test model.timestepper isa IMEX{Float64, ForwardEuler{Float64}, <:BackwardEuler{Float64}}
         @test Terrarium.default_dt(model.timestepper) == Δt
     end
