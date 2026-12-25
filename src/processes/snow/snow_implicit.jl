@@ -46,6 +46,18 @@ solution `max(W⁺ − Δt K_sat, W⁺ / (1 + Δt (1 − L_c) / τ_m))`, indepen
 """
 implicit_operator(snow::SingleLayerSnow, state, grid, ::Val{:snow_water_equivalent}) = DiagonalOperator(similar(state.snow_water_equivalent))
 
+"""
+    $TYPEDSIGNATURES
+
+Return the implicit operator of the snow prognostic variables `names`: a [`BlockOperator`](@ref) of the
+per-variable operators, so that the snow variables are iterated together and the hooks of each can read the
+explicit stages of all of them.
+"""
+function implicit_operator(snow::AbstractSnow, state, grid, names::Tuple{Vararg{Symbol}})
+    operators = NamedTuple{names}(map(name -> implicit_operator(snow, state, grid, Val(name)), names))
+    return BlockOperator(operators)
+end
+
 # The meltwater drainage is linearized in the liquid fraction.
 implicit_variable(::AbstractVariable{:snow_water_equivalent}) = :snow_liquid_fraction
 
@@ -53,15 +65,17 @@ implicit_variable(::AbstractVariable{:snow_water_equivalent}) = :snow_liquid_fra
     $TYPEDSIGNATURES
 
 Fill the diagonal and right-hand side of the Newton step for the liquid fraction of the meltwater drainage
-([`compute_implicit_meltwater_coefficients!`](@ref)), given the explicit stage `W⁺ = explicit_water`.
+([`compute_implicit_meltwater_coefficients!`](@ref)), given the explicit stage
+`W⁺ = explicit_stages.snow_water_equivalent` of the snow block.
 """
 function linearize!(
         operator::DiagonalOperator, rhs, state, grid,
         snow::SingleLayerSnow,
         constants::PhysicalConstants,
-        explicit_water, Δt,
+        explicit_stages::NamedTuple, Δt,
         ::Iteration{:snow_water_equivalent}
     )
+    explicit_water = explicit_stages.snow_water_equivalent
     out = (; diagonal = operator.diagonal, rhs)
     fields = get_fields(state, snow)
     launch!(grid, XY, compute_implicit_meltwater_coefficients_kernel!, out, fields, explicit_water, snow, constants, Δt)
@@ -72,16 +86,18 @@ end
     $TYPEDSIGNATURES
 
 Update `snow_water_equivalent` from the solved liquid fraction and store the drainage of the step in
-`meltwater_flux` ([`compute_implicit_snow_water_update!`](@ref)).
+`meltwater_flux` ([`compute_implicit_snow_water_update!`](@ref)), given the explicit stage
+`W⁺ = explicit_stages.snow_water_equivalent` of the snow block.
 """
 function implicit_update!(
         state, grid,
         snow::SingleLayerSnow,
         constants::PhysicalConstants,
         operator::DiagonalOperator,
-        explicit_water, Δt,
+        explicit_stages::NamedTuple, Δt,
         ::Iteration{:snow_water_equivalent}
     )
+    explicit_water = explicit_stages.snow_water_equivalent
     out = (; state.snow_water_equivalent, state.meltwater_flux)
     fields = get_fields(state, snow)
     launch!(grid, XY, compute_implicit_snow_water_update_kernel!, out, fields, explicit_water, snow, constants, Δt)

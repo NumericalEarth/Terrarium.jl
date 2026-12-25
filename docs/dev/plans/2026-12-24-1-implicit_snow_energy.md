@@ -1,6 +1,6 @@
 # Implicit snow heat conduction under IMEX
 
-> Status: **planned**. Approved for implementation; Phase 1 (`BlockOperator`) is next.
+> Status: **in progress**. Phase 1 (`BlockOperator`, with the snow drainage as a one-member block) is implemented and approved; Phase 2 is next.
 
 Date of initial draft: 2026-12-24
 
@@ -291,3 +291,12 @@ New kernel functions use `ifelse`/`min` only and no throw paths.
 > Recording that decision showed a flaw: `BackwardEuler` resets all implicit variables to `uⁿ`, so the drainage would see the snow mass after the explicit stage (`W⁺`, including this step's snowfall) but the energy at `tⁿ` (`Ūⁿ`, without the ice energy of that snowfall), count the fresh snow as liquid water, and drain it.
 > Recomputing the precipitation and sublimation energy in the drainage kernel would have avoided this, at the cost of duplicated physics and a remaining lag of conductive melt and refreezing.
 > The reviewer instead chose the joint solve, in which the hooks of both snow variables see both explicit stages, removing the lag and the workaround.
+
+> Phase 1 implementation notes (2026-12-24, Claude Opus 5.5). Approved 2026-12-25:
+> `BlockOperator` is defined in `src/solvers/linear_operators.jl` (not exported, like `SplitOperator`), and `split_variable_names` flattens block components.
+> `Picard` gains the `BlockOperator` method in `src/solvers/picard.jl`, with the sweep over the block as a `picard_iteration!` method for `BlockOperator` (reviewer request, instead of a separate `block_sweep!`); its `SplitOperator` method selects the workspaces of each component with the generated `component_workspaces`.
+> `implicit_operator(snow::AbstractSnow, state, grid, names)` returns a `BlockOperator`, and the drainage hooks take the block's explicit stages (`explicit_stages::NamedTuple`) in place of `explicit_water`.
+> `SnowModel` returns `SplitOperator((snow = …,))`; `LandModel` keeps the snow block after the soil operators until Phase 2.
+> A toy model test of a two-variable block (`test/timestepping/imex.jl`) checks that each hook sees both explicit stages and that the sweeps converge to the backward Euler solution.
+> Behavior preservation: final states of two `LandModel` melt runs (with and without snowfall, 48 steps of 900 s) and two `SnowModel` runs (2 and 5 Picard iterations) are bitwise identical to those of the base revision.
+> The full test suite passes on Julia 1.13.4.

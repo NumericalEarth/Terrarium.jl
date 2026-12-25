@@ -245,7 +245,8 @@ end
         @test timestepping(state, Val(:snow_energy)) === Terrarium.Explicit()
         operator = state.timestepper_cache.implicit.operator
         @test operator isa SplitOperator
-        @test operator.operators.snow_water_equivalent isa DiagonalOperator
+        @test operator.operators.snow isa Terrarium.BlockOperator
+        @test operator.operators.snow.operators.snow_water_equivalent isa DiagonalOperator
         @test state.timestepper_cache.implicit.workspaces.snow_water_equivalent.iteration == Iteration(:snow_water_equivalent; target = :snow_liquid_fraction)
     end
 

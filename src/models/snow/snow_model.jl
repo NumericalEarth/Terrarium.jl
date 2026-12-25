@@ -77,9 +77,9 @@ timestepping(::AbstractVariable{:snow_water_equivalent}, ::SnowModel, ::Abstract
 
 # Forward the implicit operator query and the solver hooks to the snow.
 
+# The snow variables form one `BlockOperator`.
 function implicit_operator(model::SnowModel, state, names::Tuple{Vararg{Symbol}})
-    operators = NamedTuple{names}(map(name -> implicit_operator(model.snow, state, model.grid, Val(name)), names))
-    return SplitOperator(operators)
+    return SplitOperator((snow = implicit_operator(model.snow, state, model.grid, names),))
 end
 
 function linearize!(operator::AbstractLinearOperator, rhs, state, model::SnowModel, explicit_stage, Δt, iteration::Iteration)

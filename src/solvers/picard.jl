@@ -1,5 +1,6 @@
 # Picard (lagged-coefficient) solver of implicit time steps: `implicit_step!` for a `SplitOperator` (operator
-# splitting) and for a single variable (fixed number of Picard iterations over the process hooks).
+# splitting), for a `BlockOperator` (variables iterated together), and for a single variable (fixed number of
+# Picard iterations over the process hooks).
 
 """
     $TYPEDEF
@@ -58,15 +59,54 @@ end
 
 Solve the implicit system of a [`SplitOperator`](@ref) with the [`Picard`](@ref) `solver` by operator
 splitting: the single-variable method below is applied to each component of `operator` in order, with
-the [`ImplicitSolverWorkspace`](@ref) of that variable from `workspaces`. Each variable is solved at the
-latest state of the variables solved before it and the initial iterate of those after it, and forms its
-explicit stage from its current field, as in a sequential split.
+the [`ImplicitSolverWorkspace`](@ref) of that variable from `workspaces`, and the block method to each
+[`BlockOperator`](@ref) component, with the workspaces of the variables of the block. Each variable is solved
+at the latest state of the variables solved before it and the initial iterate of those after it, and forms
+its explicit stage from its current field, as in a sequential split.
 """
 function implicit_step!(solver::Picard, operator::SplitOperator, workspaces::NamedTuple, state, model::AbstractModel, Δt)
     # iterate over the components of `operator` (keys resolved at compile time) and their workspaces
-    fastiterate(operator.operators, select_keys(workspaces, operator.operators)) do variable_operator, workspace
-        implicit_step!(solver, variable_operator, workspace, state, model, Δt)
+    fastiterate(operator.operators, component_workspaces(operator.operators, workspaces)) do component_operator, component_workspace
+        implicit_step!(solver, component_operator, component_workspace, state, model, Δt)
     end
+    return nothing
+end
+
+# Workspaces of the components of a `SplitOperator`, keyed like its components: the workspace of the variable
+# for a per-variable operator and the workspaces of its variables for a `BlockOperator`.
+@generated function component_workspaces(operators::NamedTuple{names}, workspaces::NamedTuple) where {names}
+    exprs = [:(component_workspace(operators.$name, workspaces, Val($(QuoteNode(name))))) for name in names]
+    return :(NamedTuple{$names}(($(exprs...),)))
+end
+
+@inline component_workspace(::AbstractLinearOperator, workspaces::NamedTuple, ::Val{name}) where {name} = getproperty(workspaces, name)
+@inline component_workspace(operator::BlockOperator, workspaces::NamedTuple, ::Val) = select_keys(workspaces, operator.operators)
+
+"""
+    $TYPEDSIGNATURES
+
+Solve the implicit system of the variables of a [`BlockOperator`](@ref) with the [`Picard`](@ref) `solver`,
+iterating the variables together. On entry, the prognostic fields in `state` hold the initial iterates `u⁰`
+and the `explicit_stage` of each [`ImplicitSolverWorkspace`](@ref) in `workspaces` holds `Δt G_exp` of its
+variable. The step first forms `u⁺ = u⁰ + Δt G_exp` of every variable of the block, so that the hooks of
+each variable can read the explicit stages of all of them. Each of the `solver.iterations` iterations is
+then a sweep over the variables in the order of `operator` (block Gauss–Seidel), calling the four hooks of
+each variable as in the single-variable method, with the `NamedTuple` of the explicit stages of the block in
+place of a single explicit stage, and `final = true` in the last sweep only. Each variable therefore sees the
+latest iterate of the variables before it in the sweep.
+"""
+function implicit_step!(solver::Picard, operator::BlockOperator, workspaces::NamedTuple, state, model::AbstractModel, Δt)
+    # explicit stages u⁺ = u⁰ + Δt G_exp of all variables of the block, before any of them is solved
+    fastiterate(workspaces) do workspace
+        explicit_stage = workspace.explicit_stage
+        add_scaled!(explicit_stage, getproperty(state, varname(workspace.iteration)), one(eltype(explicit_stage)))
+    end
+    explicit_stages = map(workspace -> workspace.explicit_stage, workspaces)
+    # all but the last sweep
+    for number in 1:(solver.iterations - 1)
+        picard_iteration!(state, model, operator, workspaces, explicit_stages, Δt, iteration -> Iteration(iteration; number))
+    end
+    picard_iteration!(state, model, operator, workspaces, explicit_stages, Δt, iteration -> Iteration(iteration; final = true, number = solver.iterations))
     return nothing
 end
 
@@ -102,5 +142,14 @@ function picard_iteration!(state, model, operator, rhs, explicit_stage, Δt, ite
     solve!(getproperty(state, targetname(iteration)), operator, rhs, Δt)
     implicit_update!(state, model, operator, explicit_stage, Δt, iteration)
     implicit_closure!(state, model, iteration)
+    return nothing
+end
+
+# Single Picard iteration of a block: a sweep over its variables, one iteration of each with the explicit stages
+# of the whole block and the label `label(iteration)` of the variable.
+function picard_iteration!(state, model, operator::BlockOperator, workspaces::NamedTuple, explicit_stages::NamedTuple, Δt, label::F) where {F <: Function}
+    fastiterate(operator.operators, workspaces) do variable_operator, workspace
+        picard_iteration!(state, model, variable_operator, workspace.rhs, explicit_stages, Δt, label(workspace.iteration))
+    end
     return nothing
 end

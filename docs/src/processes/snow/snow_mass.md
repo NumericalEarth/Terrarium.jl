@@ -68,7 +68,9 @@ whose diagonal ``G'(\theta^m)`` and right-hand side are assembled by [`linearize
 steps approach the root from above within a branch.
 A step across the switch between the branches may undershoot the root, so the liquid fraction is bounded below by
 ``\min(L_c, \theta^+)``: no iterate drains ice or capillary water, or more than the explicit stage holds.
-The system of each iteration is solved by a [`DiagonalOperator`](@ref) for `snow_liquid_fraction`. A fully liquid pack
+The system of each iteration is solved by a [`DiagonalOperator`](@ref) for `snow_liquid_fraction`, which is a member of
+the [`BlockOperator`](@ref) of the implicitly integrated snow variables, so its hooks receive the explicit stages of all
+of them (``W^+`` is the stage of `snow_water_equivalent`). A fully liquid pack
 (``W_i = 0``) drains at ``\min(K_\text{sat}, (1 - L_c) W / \tau_m)``, so its step takes the exact solution
 ``\max(W^+ - \Delta t\, K_\text{sat}, W^+ / (1 + \Delta t\, (1 - L_c) / \tau_m))``.
 
@@ -78,11 +80,13 @@ conserved, with the meltwater input lagged by one step. Under explicit integrati
 the beginning of the step.
 
 ```@docs; canonical = false
+implicit_operator(snow::AbstractSnow, state, grid, names::Tuple{Vararg{Symbol}})
+
 implicit_operator(snow::SingleLayerSnow, state, grid, ::Val{:snow_water_equivalent})
 
-linearize!(operator::DiagonalOperator, rhs, state, grid, snow::SingleLayerSnow, constants::PhysicalConstants, explicit_water, Δt, ::Iteration{:snow_water_equivalent})
+linearize!(operator::DiagonalOperator, rhs, state, grid, snow::SingleLayerSnow, constants::PhysicalConstants, explicit_stages::NamedTuple, Δt, ::Iteration{:snow_water_equivalent})
 
-implicit_update!(state, grid, snow::SingleLayerSnow, constants::PhysicalConstants, operator::DiagonalOperator, explicit_water, Δt, ::Iteration{:snow_water_equivalent})
+implicit_update!(state, grid, snow::SingleLayerSnow, constants::PhysicalConstants, operator::DiagonalOperator, explicit_stages::NamedTuple, Δt, ::Iteration{:snow_water_equivalent})
 
 compute_snow_ice_content
 

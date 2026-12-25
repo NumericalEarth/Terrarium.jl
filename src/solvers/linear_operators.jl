@@ -19,7 +19,8 @@ Composite [`AbstractLinearOperator`](@ref) for operator splitting: `operators` h
 operators keyed by prognostic variable name, in solve order. The model sets this order in
 [`implicit_operator`](@ref); e.g. [`SoilModel`](@ref) and [`LandModel`](@ref) solve
 `saturation_water_ice` before `internal_energy`. Solvers apply their single-variable iteration to each
-component in turn (see [`Picard`](@ref)). Not exported.
+component in turn (see [`Picard`](@ref)). A component may also be a [`BlockOperator`](@ref) of variables that
+are iterated together, keyed by a group name instead of a variable name. Not exported.
 
 ```jldoctest
 julia> grid = ColumnGrid(CPU(), Float64, UniformSpacing(Δz = 0.1, N = 4));
@@ -38,8 +39,47 @@ struct SplitOperator{Operators <: NamedTuple} <: AbstractLinearOperator
     operators::Operators
 end
 
-# Variable names of a `SplitOperator` in solve order, as a compile-time constant.
-@inline split_variable_names(::SplitOperator{<:NamedTuple{names}}) where {names} = names
+"""
+    $TYPEDEF
+
+Composite [`AbstractLinearOperator`](@ref) for variables that a process solves together: `operators` holds
+per-variable operators keyed by prognostic variable name, in sweep order. Unlike the components of a
+[`SplitOperator`](@ref), which are solved one after another, the variables of a block are iterated together:
+the solver forms the explicit stages of all of them before any is solved, and each iteration sweeps the
+process hooks over the variables in order (block Gauss–Seidel, see [`Picard`](@ref)). The hooks of a block
+member receive the `NamedTuple` of the explicit stages of all variables of the block, so that each variable
+can read the explicit stage of the others. A block can be a component of a `SplitOperator`, keyed by a
+group name. Not exported.
+
+```jldoctest
+julia> grid = ColumnGrid(CPU(), Float64, UniformSpacing(Δz = 0.1, N = 4));
+
+julia> operator = Terrarium.BlockOperator((a = DiagonalOperator(Field{Center, Center, Nothing}(ground_domain(grid))),));
+
+julia> Terrarium.SplitOperator((block = operator,)) |> Terrarium.split_variable_names
+(:a,)
+```
+
+Properties:
+$(TYPEDFIELDS)
+"""
+struct BlockOperator{Operators <: NamedTuple} <: AbstractLinearOperator
+    "Per-variable operators, keyed by prognostic variable name, in sweep order"
+    operators::Operators
+end
+
+# Variable names of a `SplitOperator` in solve order, with the variables of block components in their
+# sweep order, as a compile-time constant.
+@inline split_variable_names(operator::SplitOperator) = component_variable_names(operator.operators)
+
+@inline component_variable_names(::NamedTuple{(), Tuple{}}) = ()
+@inline function component_variable_names(operators::NamedTuple{names}) where {names}
+    first_names = component_variable_names(Val(first(names)), first(operators))
+    rest = NamedTuple{Base.tail(names)}(Base.tail(values(operators)))
+    return (first_names..., component_variable_names(rest)...)
+end
+@inline component_variable_names(::Val{name}, ::AbstractLinearOperator) where {name} = (name,)
+@inline component_variable_names(::Val, ::BlockOperator{<:NamedTuple{names}}) where {names} = names
 
 # Pointwise diagonal operator
 

@@ -210,7 +210,8 @@ function implicit_operator(model::LandModel, state, names::Tuple{Vararg{Symbol}}
     snow_names = filter(in(owned_by_snow), names)
     soil_names = filter(!in(owned_by_snow), names)
     soil_operators = implicit_operator(model.soil, state, grid, soil_names).operators
-    snow_operators = NamedTuple{snow_names}(map(name -> implicit_operator(model.snow, state, grid, Val(name)), snow_names))
+    # the snow variables form one `BlockOperator`
+    snow_operators = isempty(snow_names) ? (;) : (snow = implicit_operator(model.snow, state, grid, snow_names),)
     return SplitOperator(merge(soil_operators, snow_operators))
 end
 
