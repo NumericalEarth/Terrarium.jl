@@ -1,0 +1,3 @@
+[submodule "inputs"]
+	path = inputs
+	url = git@gitlab.pik-potsdam.de:briangr/terrarium-inputs.git
