@@ -34,3 +34,17 @@ For each snow year it tabulates the buildup (peak and end-of-summer mean SWE and
 ```bash
 julia --project=experiments/diagnostics experiments/diagnostics/snow/plot_snow_global_diagnostics.jl new=experiments/diagnostics/snow/outputs/reference old=<other run>
 ```
+
+## Time step check with ERA5-Land forcing
+
+`run_era5_snow_timestep_check.jl` runs a `LandModel` without vegetation and with `SingleLayerSnow` at 12 point sites (cold continental, maritime, and mountain snowpacks, and three snow-free sites) for 31 days from 1 January 2024, forced by hourly ERA5-Land data (`ERA5LandForcings`), with the default `IMEX` time stepper at a given step in seconds:
+
+```bash
+julia --project=experiments/diagnostics experiments/diagnostics/snow/run_era5_snow_timestep_check.jl 3600
+```
+
+`tabulate_era5_snow_timestep_check.jl` compares runs at several steps against a reference run, usually at 60 s: the minimum snow temperature, the RMS snow temperature difference, and the final SWE at the snow sites, and the RMS differences of the ground heat flux, the skin temperature, and the uppermost soil temperature at all sites, with an indicator of step-to-step oscillations of the ground heat flux:
+
+```bash
+julia --project=experiments/diagnostics experiments/diagnostics/snow/tabulate_era5_snow_timestep_check.jl experiments/diagnostics/snow/outputs/era5_snow_timestep_check_dt{60,900,1800,3600,10800}.jld2
+```
