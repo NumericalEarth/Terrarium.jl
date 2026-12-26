@@ -124,6 +124,90 @@ format(::ERA5LandForcings) = NetCDF()
 native_grid(::ERA5LandForcings) = RingGrids.FullGaussianGrid(72)
 data_indices(::ERA5LandForcings) = (:, :, :)
 
+"""
+    $TYPEDSIGNATURES
+
+Duration of each time record of a time-varying `asset`, used by [`TimeAverage`](@ref).
+"""
+record_duration(asset::AbstractLandAsset) = error("$(typeof(asset)) does not define a record duration")
+record_duration(::ERA5LandDailyLeafAreaIndex) = Day(1)
+record_duration(::ERA5LandMonthlyClimatology) = Month(1)
+record_duration(::ERA5LandForcings) = Hour(1)
+
+"""
+    $TYPEDEF
+
+Asset wrapper that averages the time records of a time-varying `asset` over consecutive blocks of length `period`.
+For example, `TimeAverage(ERA5LandMonthlyClimatology(), Year(1))` gives the annual mean of the monthly climatology,
+and `TimeAverage(ERA5LandMonthlyClimatology(), Month(3))` its four seasonal (January–March, April–June, ...) means.
+When the average consists of a single block, the time dimension is dropped.
+
+The `period` must be an exact multiple of the duration of the records of `asset` (see `record_duration`), and the
+number of records must be divisible by the number of records per block. A wrapped asset can be loaded like any
+other, e.g. `RingGrids.Field(CPU(), grid, TimeAverage(ERA5LandMonthlyClimatology(), Year(1)), "stl1")`.
+
+$TYPEDFIELDS
+"""
+struct TimeAverage{A <: AbstractLandAsset, P <: Period} <: AbstractLandAsset
+    "Wrapped time-varying asset"
+    asset::A
+
+    "Length of the averaging period"
+    period::P
+end
+
+artifact_name(average::TimeAverage) = artifact_name(average.asset)
+varnames(average::TimeAverage) = varnames(average.asset)
+format(average::TimeAverage) = format(average.asset)
+native_grid(average::TimeAverage) = native_grid(average.asset)
+data_indices(average::TimeAverage) = data_indices(average.asset)
+
+"""
+    $TYPEDSIGNATURES
+
+Number of time records of the wrapped asset in each averaging block of the [`TimeAverage`](@ref) `average`.
+"""
+function records_per_period(average::TimeAverage)
+    record = record_duration(average.asset)
+    period = try
+        convert(typeof(record), average.period)
+    catch
+        throw(ArgumentError("averaging period $(average.period) is not an exact multiple of the record duration $record"))
+    end
+    nrecords = Dates.value(period) ÷ Dates.value(record)
+    nrecords * record == period || throw(ArgumentError("averaging period $(average.period) is not an exact multiple of the record duration $record"))
+    return nrecords
+end
+
+"""
+    $TYPEDSIGNATURES
+
+Load the variable `name` of the asset wrapped by `average` and average its time records (the third dimension) over
+consecutive blocks of [`records_per_period`](@ref) records. Returns an `Array` with dimensions (x, y, block), or
+(x, y) if there is only one block.
+"""
+function load_asset(average::TimeAverage, name::String; NF = Float32, fill_value = NF(NaN))
+    # convert explicitly: materializing a lazily loaded raster can give an `Array{Any}`
+    data = NF.(Array(load_asset(average.asset, name; NF, fill_value)))
+    ndims(data) == 3 || throw(ArgumentError("expected data with dimensions (x, y, time), got $(ndims(data)) dimensions"))
+    return block_average(data, records_per_period(average))
+end
+
+"""
+    $TYPEDSIGNATURES
+
+Average the array `data` with dimensions (x, y, time) over consecutive blocks of `blocksize` time records. Returns
+an array with dimensions (x, y, block), or (x, y) if there is only one block.
+"""
+function block_average(data::AbstractArray{NF, 3}, blocksize::Integer) where {NF}
+    nx, ny, nrecords = size(data)
+    nrecords % blocksize == 0 || throw(ArgumentError("$nrecords time records cannot be divided into blocks of $blocksize records"))
+    nblocks = nrecords ÷ blocksize
+    blocks = reshape(data, nx, ny, blocksize, nblocks)
+    averages = dropdims(sum(blocks; dims = 3); dims = 3) ./ NF(blocksize)
+    return nblocks == 1 ? dropdims(averages; dims = 3) : averages
+end
+
 # get_asset
 
 """
@@ -201,11 +285,142 @@ function get_artifact(name::String)
     return Pkg.Artifacts.artifact_path(hash)
 end
 
+
+# Loading assets into RingGrids fields
+
 RingGrids.Field(asset::AbstractLandAsset, name::String; kwargs...) = RingGrids.Field(CPU(), asset, name; kwargs...)
 RingGrids.Field(arch, asset::AbstractLandAsset, name::String; kwargs...) = RingGrids.Field(arch, native_grid(asset), asset, name; kwargs...)
-function RingGrids.Field(arch, grid::RingGrids.AbstractGrid, asset::AbstractLandAsset, name::String; kwargs...)
-    data = on_architecture(arch, Matrix(load_asset(asset, name; kwargs...)))
-    field = RingGrids.Field(on_architecture(arch, grid), size(data)[3:end]...)
-    field .= reshape(data, :, size(data)[3:end]...)
-    return field
+
+"""
+    $TYPEDSIGNATURES
+
+Load the variable `name` of `asset` into a `RingGrids.Field` on the target ring `grid` on architecture `arch`.
+The `grid` defaults to the [`native_grid`](@ref) of the asset, in which case the data is copied directly.
+Otherwise the data is regridded with [`regrid_ignoring_nan`](@ref), which ignores undefined (NaN) points, e.g. over
+the ocean. Points that remain undefined after regridding are set to `fill_value`, which defaults to `NF(NaN)`. Any
+dimensions of the data beyond the horizontal ones (e.g. time) become additional dimensions of the field.
+
+Regridding is performed on the CPU, and the result is then moved to `arch`.
+"""
+function RingGrids.Field(
+        arch,
+        grid::RingGrids.AbstractGrid,
+        asset::AbstractLandAsset,
+        name::String;
+        NF = Float32,
+        fill_value = NF(NaN)
+    )
+    # convert explicitly: materializing a lazily loaded raster can give an `Array{Any}`
+    data = NF.(Array(load_asset(asset, name; NF, fill_value = NF(NaN))))
+    source = RingGrids.Field(reshape(data, :, size(data)[3:end]...), native_grid(asset))
+    target = regrid_ignoring_nan(on_architecture(CPU(), grid), source)
+    replace!(x -> isnan(x) ? NF(fill_value) : x, target.data)
+    return on_architecture(arch, target)
+end
+
+"""
+    $TYPEDSIGNATURES
+
+Regrid the `RingGrids.Field` `source` onto the ring grid `grid`, ignoring its NaN values (e.g. over the ocean); both
+must be on the CPU. If the grids match, `source` is returned unchanged. If `grid` has fewer points than the grid of
+`source`, it is averaged over each cell of `grid` with [`grid_cell_average_ignoring_nan`](@ref); otherwise it is
+interpolated with `RingGrids.interpolate_ignoring_nan!`, which renormalizes the interpolation weights over the valid
+neighbors. Points of `grid` without valid data are NaN.
+"""
+function regrid_ignoring_nan(grid::RingGrids.AbstractGrid, source::RingGrids.AbstractField)
+    if grid == source.grid
+        return source
+    elseif RingGrids.get_npoints(grid) < RingGrids.get_npoints(source.grid)
+        return grid_cell_average_ignoring_nan(grid, source)
+    else
+        target = RingGrids.Field(eltype(source), grid, size(source)[2:end]...)
+        interpolator = RingGrids.interpolator(target, source)
+        # interpolate_ignoring_nan! overwrites the NaNs of its input, so pass a copy
+        return RingGrids.interpolate_ignoring_nan!(target, copy(source), interpolator)
+    end
+end
+
+"""
+    $TYPEDSIGNATURES
+
+Average the `RingGrids.Field` `native` over each cell of the ring grid `rings`, ignoring its NaN values (e.g. over
+the ocean): the values and a mask of the valid points are averaged separately with `RingGrids.grid_cell_average!`,
+and the former is divided by the latter. Cells that contain no valid point of `native` are set to `fill_value`. Each
+layer of `native` (its second dimension, e.g. the month) is averaged separately.
+
+`native` must be on a full grid (e.g. `FullClenshawGrid`) that is finer than `rings`, so that every cell of `rings`
+contains points of `native`; both are handled on the CPU, and the returned field lives on the CPU version of `rings`.
+"""
+function grid_cell_average_ignoring_nan(
+        rings::RingGrids.AbstractGrid,
+        native::RingGrids.AbstractField{NF};
+        fill_value = NF(NaN)
+    ) where {NF}
+    native = on_architecture(CPU(), native)
+    rings = on_architecture(CPU(), rings)
+    nlayers = size(native, 2)
+    output = RingGrids.Field(NF, rings, nlayers)
+    for layer in 1:nlayers
+        data = view(native.data, :, layer)
+        valid = isfinite.(data)
+        values_native = RingGrids.Field(ifelse.(valid, data, zero(NF)), native.grid)
+        weights_native = RingGrids.Field(NF.(valid), native.grid)
+        values = RingGrids.grid_cell_average!(RingGrids.Field(NF, rings), values_native)
+        weights = RingGrids.grid_cell_average!(RingGrids.Field(NF, rings), weights_native)
+        has_data = weights.data .> zero(NF)
+        output.data[:, layer] .= ifelse.(has_data, values.data ./ ifelse.(has_data, weights.data, one(NF)), NF(fill_value))
+    end
+    # keep the trailing dimensions of the input, e.g. drop the layer dimension of a single-layer field
+    return RingGrids.Field(reshape(output.data, :, size(native)[2:end]...), rings)
+end
+
+# Monthly climatology time series
+
+"""
+    $TYPEDSIGNATURES
+
+Times (s) of the twelve monthly means of a monthly climatology, counted from January 1st: each monthly mean is
+placed at the middle of its month, approximated by twelve equal months of a 365-day year, so that a cyclic series
+built on these times has a period of exactly 365 days.
+"""
+monthly_climatology_times() = ((1:12) .- 1 // 2) .* (365days / 12)
+
+"""
+    $TYPEDSIGNATURES
+
+Construct a cyclic, two-dimensional `FieldTimeSeries` on `grid` from the variable `name` of the ERA5-Land
+monthly climatology `asset`, e.g. `FieldTimeSeries(ERA5LandMonthlyClimatology(), "lai_hv", grid)`.
+
+The twelve monthly means are regridded onto the ring grid of `grid` while ignoring the undefined ocean points (see
+the `RingGrids.Field` constructor for assets), so that coastal columns take their values from the land points
+only; columns without ERA5-Land data are set to `fill_value`. The monthly means are placed at the middle of each
+month (see [`monthly_climatology_times`](@ref)), interpolated linearly in time between them, and repeated every 365
+days (`Cyclical()`). The times are in seconds since January 1st, so the series should be passed to an
+[`InputSource`](@ref) with a `reftime` on January 1st, e.g.
+`InputSource(fts; name = :leaf_area_index, reftime = DateTime(2024), domain = Terrarium.Canopy())`.
+
+Linear interpolation between the monthly means does not preserve the mean of each month exactly, and the
+mid-month times deviate from the calendar by up to about 1.5 days.
+"""
+function Oceananigans.FieldTimeSeries(
+        asset::ERA5LandMonthlyClimatology,
+        name::String,
+        grid::ColumnRingGrid{NF};
+        fill_value = NF(NaN),
+        kwargs...
+    ) where {NF}
+    monthly = RingGrids.Field(CPU(), grid.rings, asset, name; NF, fill_value)
+    return monthly_climatology_time_series(monthly, grid; kwargs...)
+end
+
+"""
+    $TYPEDSIGNATURES
+
+Build the cyclic `FieldTimeSeries` returned by `FieldTimeSeries(asset::ERA5LandMonthlyClimatology, name, grid)`
+from the twelve monthly means in the `RingGrids.Field` `monthly` (dimensions grid point × month) on the ring grid of
+`grid`. Additional keyword arguments (e.g. `domain`) are forwarded to the `FieldTimeSeries` constructor.
+"""
+function monthly_climatology_time_series(monthly::RingGrids.AbstractField, grid::ColumnRingGrid; kwargs...)
+    @assert size(monthly, 2) == 12 "expected twelve monthly means, got $(size(monthly, 2))"
+    return FieldTimeSeries(monthly, grid, monthly_climatology_times(); time_indexing = Cyclical(), kwargs...)
 end
