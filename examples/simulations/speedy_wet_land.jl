@@ -72,13 +72,15 @@ ring_grid = spectral_grid.grid
 plot_land_field(field, z_idx = 1; kwargs...) = heatmap(RingGrids.Field(CPU(), interior(field)[:, 1, z_idx], land_grid); kwargs...)
 plot_speedy_field(field; kwargs...) = heatmap(on_architecture(CPU(), field); kwargs...)
 
-lai_asset = ERA5LandDailyLeafAreaIndex(Terrarium.N72)
-lai_highveg = Terrarium.load_asset(lai_asset, "lai_hv"; NF = Float32, fill_value = 0.0f0)
-# all days of the year as layers, (grid point, day of year), interpolated onto the ring grid in a single batched call
+# The high-vegetation LAI, and below the initial soil temperature and moisture, are taken from the ERA5-Land monthly
+# climatology (1980–2010) at the native 0.1° resolution
+era5_land_climatology = ERA5LandMonthlyClimatology()
+lai_highveg = Terrarium.load_asset(era5_land_climatology, "lai_hv"; NF = Float32, fill_value = 0.0f0)
+# the twelve calendar months as layers, (grid point, month), interpolated onto the ring grid in a single batched call
 lai_highveg_data = Float32.(Array(lai_highveg)) # convert explicitly: materializing a lazily loaded raster can give an `Array{Any}`
 lai_highveg_data = reshape(lai_highveg_data, size(lai_highveg_data, 1) * size(lai_highveg_data, 2), :)
-lai_highveg_native = RingGrids.Field(lai_highveg_data, Terrarium.native_grid(lai_asset))
-lai_highveg_daily = RingGrids.interpolate(ring_grid, on_architecture(arch, lai_highveg_native))
+lai_highveg_native = RingGrids.Field(lai_highveg_data, Terrarium.native_grid(era5_land_climatology))
+lai_highveg_monthly = RingGrids.interpolate(ring_grid, on_architecture(arch, lai_highveg_native))
 
 # Build the Terrarium land model on the matching ring grid with appropriate land-sea mask
 Nz = 30
@@ -97,49 +99,41 @@ soil = SoilEnergyWaterCarbon(eltype(land_grid); strat, hydrology)
 vegetation = PrescribedVegetation(eltype(land_grid))
 surface_energy_balance = SurfaceEnergyBalance(eltype(land_grid); albedo = DiagnosticAlbedo(eltype(land_grid)))
 
+# The initial conditions use mean annual values of the ERA5-Land monthly climatology: the average of the twelve
+# calendar months is computed at the native resolution and then regridded onto our ring grid (on the CPU).
+# The climatology is undefined (NaN) over the ocean.
+function era5_land_annual_mean(asset, name, ring_grid)
+    monthly = Float32.(Array(Terrarium.load_asset(asset, name; NF = Float32))) # (longitude, latitude, month)
+    annual = dropdims(mean(monthly; dims = 3); dims = 3)
+    annual_native = RingGrids.Field(vec(annual), Terrarium.native_grid(asset))
+    return RingGrids.interpolate(on_architecture(CPU(), ring_grid), annual_native)
+end
+
 # The initial soil temperature profiles are linear in depth via [`QuasiThermalSteadyState`](@ref), with the
-# surface temperature taken from SpeedyWeather's monthly land surface temperature climatology. We load it
-# directly from the SpeedyWeather assets, regrid it onto our ring grid, and average over the twelve months
-# to obtain the mean annual surface temperature in °C.
-lst_climatology = RingGrids.get_asset(
-    "data/boundary_conditions/land_surface_temperature.nc";
-    from_assets = true,
-    name = "lst",
-    ArrayType = RingGrids.FullGaussianField,
-    FileFormat = NCDataset,
-    output_grid = on_architecture(CPU(), ring_grid),
-)
-mean_lst = RingGrids.Field(on_architecture(CPU(), ring_grid))
-mean_lst.data .= vec(mean(lst_climatology.data, dims = 2)) .- 273.15f0 # K to °C
+# surface temperature given by the mean annual temperature of the uppermost ERA5-Land soil layer (`stl1`, 0–7 cm)
+# in °C.
+mean_soil_temperature = era5_land_annual_mean(era5_land_climatology, "stl1", ring_grid)
+mean_soil_temperature.data .-= 273.15f0 # K to °C
 
 # The climatology is undefined over the ocean, so some coastal land columns of our grid may not have a value
 # after regridding. For these, we fall back to a simple latitude-dependent climatology given by
 # [`LatitudinalClimatology`](@ref).
 _, ring_lat = RingGrids.get_lonlats(on_architecture(CPU(), ring_grid)) # in radians
 fallback = LatitudinalClimatology(Float32)
-missing_lst = .!isfinite.(mean_lst.data)
-mean_lst.data[missing_lst] .= fallback.(rad2deg.(ring_lat[missing_lst]))
-plot_speedy_field(mean_lst)
+missing_temperature = .!isfinite.(mean_soil_temperature.data)
+mean_soil_temperature.data[missing_temperature] .= fallback.(rad2deg.(ring_lat[missing_temperature]))
+plot_speedy_field(mean_soil_temperature)
 
 # The initializer declares its surface temperature as the input variable `initial_surface_temperature`,
 # so we supply the regridded climatology as an [`InputSource`](@ref) with that name below. This keeps the
 # data with the inputs rather than in the (grid-agnostic) model.
-T₀_source = InputSource(land_grid, mean_lst; name = :initial_surface_temperature, domain = Terrarium.Ground(), units = u"°C")
+T₀_source = InputSource(land_grid, mean_soil_temperature; name = :initial_surface_temperature, domain = Terrarium.Ground(), units = u"°C")
 energy_initializer = QuasiThermalSteadyState(Float32; Qgeo = 0.05f0)
 
 # Initial soil moisture above the water table is given by the mean annual volumetric water content (m³/m³) of the
-# root-zone layer of SpeedyWeather's monthly soil moisture climatology, which is converted to saturation using the
-# porosity of each soil layer; the soil below the water table (5 m depth by default) is fully saturated.
-swl_climatology = RingGrids.get_asset(
-    "data/boundary_conditions/soil_moisture.nc";
-    from_assets = true,
-    name = "swl2",
-    ArrayType = RingGrids.FullGaussianField,
-    FileFormat = NCDataset,
-    output_grid = on_architecture(CPU(), ring_grid),
-)
-mean_vwc = RingGrids.Field(on_architecture(CPU(), ring_grid))
-mean_vwc.data .= vec(mean(swl_climatology.data, dims = 2))
+# uppermost ERA5-Land soil layer (`swvl1`, 0–7 cm), which is converted to saturation using the porosity of each
+# soil layer; the soil below the water table (5 m depth by default) is fully saturated.
+mean_vwc = era5_land_annual_mean(era5_land_climatology, "swvl1", ring_grid)
 
 # As for the temperature, the climatology is undefined for some coastal columns, for which we fall back to the
 # global median water content.
@@ -153,9 +147,12 @@ initializer = SoilInitializer(eltype(land_grid); energy = energy_initializer, hy
 terrarium_model = Terrarium.LandModel(land_grid; vegetation, soil, surface_energy_balance, initializer)
 
 # Prepare the input sources: first the SoilGrids data, then the LAI data for prescribed vegetation.
-# The LAI is a day-of-year climatology, so we repeat it cyclically, with times counted from January 1st of the start year.
+# The LAI is a monthly climatology, so we repeat it cyclically, with times counted from January 1st of the start year.
+# Each monthly mean is placed at the middle of its month, approximated by twelve equal months of a 365-day year, so
+# that the inferred cycle period is exactly 365 days; the LAI is interpolated linearly between the mid-month values.
 soilgrids_inputs = InputSources(SoilGrids2(grid_type = SoilGrids.Clenshaw10km), land_grid)
-lai_highveg_fts = FieldTimeSeries(lai_highveg_daily, land_grid, 0.0:1day:365day; time_indexing = Cyclical())
+lai_times = (0.5:1:11.5) .* (365day / 12)
+lai_highveg_fts = FieldTimeSeries(lai_highveg_monthly, land_grid, lai_times; time_indexing = Cyclical())
 lai_inputs = InputSource(lai_highveg_fts, name = :leaf_area_index, reftime = DateTime(year(initial_date)); domain = Terrarium.Canopy())
 inputs = InputSources(T₀_source, vwc_source, lai_inputs, soilgrids_inputs.sources...) # combine input sources
 
