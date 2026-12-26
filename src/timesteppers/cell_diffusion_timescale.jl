@@ -51,5 +51,5 @@ cell_diffusion_timescale(state, model::SoilModel) =
 cell_diffusion_timescale(state, model::LandModel) =
     min(
     cell_diffusion_timescale(state, model.grid, model.soil, model.constants, get_timestepper(model)),
-    cell_diffusion_timescale(state, model.grid, model.snow, model.constants)
+    cell_diffusion_timescale(state, model.grid, model.snow, model.constants, timestepping(get_timestepper(model), state, model.snow))
 )

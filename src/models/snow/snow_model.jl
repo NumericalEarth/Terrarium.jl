@@ -48,12 +48,12 @@ function initialize!(state, model::SnowModel)
 end
 
 function compute_auxiliary!(state, model::SnowModel)
-    compute_auxiliary!(state, model.grid, model.snow, model.constants, model.timestepper)
+    compute_auxiliary!(state, model.grid, model.snow, model.constants, timestepping(model.timestepper, state, model.snow))
     return nothing
 end
 
 function compute_tendencies!(state, model::SnowModel)
-    compute_tendencies!(state, model.grid, model.snow, model.constants, model.atmosphere, model.timestepper)
+    compute_tendencies!(state, model.grid, model.snow, model.constants, model.atmosphere, timestepping(model.timestepper, state, model.snow))
     return nothing
 end
 
@@ -72,14 +72,16 @@ end
 
 # Time stepping
 
-# The snow meltwater drainage is implicit under an IMEX timestepper.
+# The snow meltwater drainage and heat conduction are implicit under an IMEX timestepper; the snow variables
+# always share one class (see `timestepping(timestepper, state, snow)`).
 timestepping(::AbstractVariable{:snow_water_equivalent}, ::SnowModel, ::AbstractIMEX) = Implicit()
+timestepping(::AbstractVariable{:snow_energy}, ::SnowModel, ::AbstractIMEX) = Implicit()
 
 # Forward the implicit operator query and the solver hooks to the snow.
 
+# The snow variables form one `BlockOperator`.
 function implicit_operator(model::SnowModel, state, names::Tuple{Vararg{Symbol}})
-    operators = NamedTuple{names}(map(name -> implicit_operator(model.snow, state, model.grid, Val(name)), names))
-    return SplitOperator(operators)
+    return SplitOperator((snow = implicit_operator(model.snow, state, model.grid, names),))
 end
 
 function linearize!(operator::AbstractLinearOperator, rhs, state, model::SnowModel, explicit_stage, Δt, iteration::Iteration)
@@ -89,6 +91,17 @@ end
 
 function implicit_update!(state, model::SnowModel, operator::AbstractLinearOperator, explicit_stage, Δt, iteration::Iteration)
     implicit_update!(state, model.grid, model.snow, model.constants, operator, explicit_stage, Δt, iteration)
+    return nothing
+end
+
+# Without a soil, the implicit snow heat conduction applies the prescribed basal heat flux.
+function linearize!(operator::AbstractLinearOperator, rhs, state, model::SnowModel, explicit_stage, Δt, iteration::Iteration{:snow_energy})
+    linearize!(operator, rhs, state, model.grid, model.snow, nothing, model.constants, explicit_stage, Δt, iteration)
+    return nothing
+end
+
+function implicit_update!(state, model::SnowModel, operator::AbstractLinearOperator, explicit_stage, Δt, iteration::Iteration{:snow_energy})
+    implicit_update!(state, model.grid, model.snow, nothing, model.constants, operator, explicit_stage, Δt, iteration)
     return nothing
 end
 

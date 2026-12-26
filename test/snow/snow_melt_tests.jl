@@ -41,10 +41,11 @@ end
 
 value(field) = field[1, 1, end]
 
-# Integrate `nsteps` steps of length `Δt` and record, per step, the fluxes applied by the step (read after
-# `update_state!`, which recomputes all auxiliaries from the prognostic state the step starts from, as in the
-# column energy closure test of `land_model_tests.jl`) and the snow state after the step.
-function record_melt!(integrator, land, nsteps; Δt = 900.0)
+# Integrate `nsteps` steps of length `Δt` and record, per step, the fluxes of the step (read after `update_state!`,
+# which recomputes all auxiliaries from the prognostic state the step starts from, as in the column energy closure
+# test of `land_model_tests.jl`), the snow state after the step, and the snow heat fluxes after the step (the basal
+# flux applied by the implicit snow heat conduction, and the explicit snow-top flux, which the step leaves unchanged).
+function record_melt!(integrator, land, nsteps; Δt = default_dt(integrator))
     state = integrator.state
     names = (
         :snow_cover_fraction, :snow_surface_heat_flux, :snow_basal_heat_flux, :sublimation,
@@ -54,7 +55,8 @@ function record_melt!(integrator, land, nsteps; Δt = 900.0)
     snow_skin_temperature = zeros(nsteps)
     # surface-melt energy flux of the snow-covered tile, per unit snow-covered area
     snow_melt_energy_flux = zeros(nsteps)
-    names_after = (:snow_water_equivalent, :snow_energy, :snow_liquid_fraction, :meltwater_flux)
+    # the basal heat flux applied by the implicit snow heat conduction is stored by the step
+    names_after = (:snow_water_equivalent, :snow_energy, :snow_liquid_fraction, :meltwater_flux, :snow_surface_heat_flux, :snow_basal_heat_flux)
     after = NamedTuple{names_after}(ntuple(_ -> zeros(nsteps), length(names_after)))
     # drainage of the initial state, which the surface hydrology receives in the first step
     update_state!(integrator)
@@ -96,7 +98,7 @@ cold_content(land, U₀, W₀) = -land.constants.material.density_water * land.c
     state = integrator.state
     U₀ = value(state.snow_energy)
     liquid₀ = value(state.snow_liquid_fraction) * W₀
-    Δt = 900.0
+    Δt = default_dt(integrator)
     nsteps = round(Int, days * 86400 / Δt)
     @test nsteps < 3000
     record = record_melt!(integrator, land, nsteps; Δt)
@@ -141,10 +143,11 @@ cold_content(land, U₀, W₀) = -land.constants.material.density_water * land.c
     @test melt_rate_dark > melt_rate
 
     # Snowpack energy: the change over the run equals the time-integrated grid-cell fluxes through the top
-    # (f·Q_top, positive upward) and the base (f·Q_base) and the sublimation correction ρ_w·L_sl·E_subl, all
-    # applied while the pack exists; the precipitation term is zero without precipitation.
+    # (f·Q_top, positive upward, explicit) and the base (f·Q_base, applied by the implicit heat conduction) and the
+    # sublimation correction ρ_w·L_sl·E_subl, all applied while the pack exists; the precipitation term is zero
+    # without precipitation.
     snow_present = before.snow_water_equivalent .> 0
-    flux_integral = Δt * sum((before.snow_basal_heat_flux .- before.snow_surface_heat_flux .+ ρ_w * L_sl .* before.sublimation) .* snow_present)
+    flux_integral = Δt * sum((after.snow_basal_heat_flux .- after.snow_surface_heat_flux .+ ρ_w * L_sl .* before.sublimation) .* snow_present)
     ΔU = after.snow_energy[end] - U₀
     @test ΔU ≈ flux_integral rtol = 1.0e-9
 
@@ -170,7 +173,10 @@ end
     land, integrator = melt_column(W₀)
     state = integrator.state
     U₀ = value(state.snow_energy)
-    Δt = 900.0
+    # TODO: this test fails at the default `LandModel` step of 3600 s, where the melt-out surplus of the last step
+    # leaves 1.5 % of the initial latent heat in the vanishing pack (above the 1 % bound below); run at 1800 s until
+    # the melt-out surplus is handled.
+    Δt = 1800.0
     record = record_melt!(integrator, land, round(Int, 2 * 86400 / Δt); Δt)
     (; before, after) = record
     ρ_w = land.constants.material.density_water
@@ -192,6 +198,6 @@ end
     @test after.snow_energy[end] ≈ U_excess rtol = 0.01
     # the snowpack energy budget still closes through the melt-out
     snow_present = before.snow_water_equivalent .> 0
-    flux_integral = Δt * sum((before.snow_basal_heat_flux .- before.snow_surface_heat_flux .+ ρ_w * L_sl .* before.sublimation) .* snow_present)
+    flux_integral = Δt * sum((after.snow_basal_heat_flux .- after.snow_surface_heat_flux .+ ρ_w * L_sl .* before.sublimation) .* snow_present)
     @test after.snow_energy[end] - U₀ ≈ flux_integral rtol = 1.0e-9
 end

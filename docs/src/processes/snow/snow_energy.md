@@ -98,9 +98,72 @@ With a [`PrescribedSurfaceEnergyBalance`](@ref), which is not split into tiles, 
 ```@docs; canonical = false
 compute_snow_basal_heat_flux
 
+compute_snow_basal_thermal_conductivity
+
+compute_soil_top_thermal_conductivity
+
 compute_snow_interface_fluxes!
 
 compute_snow_grid_surface_heat_flux!
 
 compute_snow_top_fluxes!
+```
+
+## [Implicit heat conduction](@id snow-implicit-heat-conduction)
+
+Under an IMEX timestepper (see [Time stepping](@ref)), the conductive flux at the snow base of a [`LandModel`](@ref) is integrated implicitly, which removes the stability limit of the explicit conduction between a thin pack and the soil.
+The snow energy and the snow water equivalent always share one timestepping class (see [`timestepping`](@ref timestepping(::AbstractTimeStepper, ::Any, ::AbstractSnow))).
+The snow-top flux ``Q_\text{top}^n`` is the stored demand of the surface energy balance and stays in the explicit tendency, so that the snow receives exactly the flux that the surface energy balance delivers at the skin of the snow-covered surface.
+The explicit stage ``\bar{U}^+ = \bar{U}^n + \Delta t\,(Q_\text{precip} + Q_\text{subl} - Q_\text{top}^n)`` then enters a backward Euler step of the basal conduction.
+A standalone [`SnowModel`](@ref) has no soil, and its basal flux is a prescribed input independent of ``T``: with ``\Lambda = 0`` and ``A = f Q_\text{base}^n``, the step below equals the explicit step, and there is no soil correction.
+
+The basal flux is affine in the snow temperature ``T``, with the soil temperature and all coefficients lagged at ``t^n``:
+```math
+Q_\text{base}(T) = f \kappa_\text{base} \frac{T_\text{soil}^n - T}{\Delta z_\text{base}} = A - \Lambda T,
+```
+where
+- ``f`` is the snow cover fraction, which turns the flux per unit snow area into a grid-cell mean;
+- ``\kappa_\text{base} = (\Delta z_\text{soil} + d_\text{eff}) / (\Delta z_\text{soil}/\kappa_\text{soil} + d_\text{eff}/\kappa_\text{snow})`` (W m⁻¹ K⁻¹) is the thermal conductivity of the snow–soil interface, the harmonic mean of the conductivities of the uppermost soil cell and the pack weighted by their thicknesses, and ``\Delta z_\text{base} = (\Delta z_\text{soil} + d_\text{eff})/2`` is the distance between their midpoints (see [`compute_snow_basal_heat_flux`](@ref));
+- ``\Lambda = f \kappa_\text{base} / \Delta z_\text{base}`` (W m⁻² K⁻¹) is the coupling coefficient ``-\partial Q_\text{base}/\partial T``, which enters the diagonal of the implicit step;
+- ``A = \Lambda T_\text{soil}^n`` (W m⁻²) is the part of the flux set by the soil, held at ``t^n`` because the soil is solved after the snow.
+
+``\Lambda`` and ``A`` vanish for a pack that is empty at ``t^n``, as the conductive fluxes of the explicit tendency do.
+The conduction thickness ``d_\text{eff} = \max(d^+, d_\text{min})`` and the ice heat capacity ``C_i`` are those of the explicit stage ``W^+`` of the snow water equivalent, so that the snowfall of the step counts as part of the pack.
+
+On the frozen branch of the closure, ``T(\bar{U}) = \min\left(\bar{U}/(d_\text{eff} C_i) + \rho_\text{snow} L_{sl}/C_i,\ 0\right)``, so that the backward Euler step ``\bar{U} = \bar{U}^+ + \Delta t\,(A - \Lambda T(\bar{U}))`` is a strictly increasing, piecewise linear equation with the exact solution
+```math
+T^* = \frac{\bar{U}^+ + d_\text{eff} \rho_\text{snow} L_{sl} + \Delta t A}{d_\text{eff} C_i + \Delta t \Lambda}, \quad
+T^{n+1} = \min(T^*, 0), \quad
+\bar{U}^{n+1} = \bar{U}^+ + \Delta t\,(A - \Lambda T^{n+1}).
+```
+The update is conservative: the energy of the pack changes by exactly ``\Delta t`` times the basal flux at ``T^{n+1}``, plus the explicit terms.
+Since all coefficients are lagged, the result does not depend on the number of [`Picard`](@ref) iterations.
+
+The soil received the basal flux ``f Q_\text{base}^n`` of ``t^n`` through its top boundary condition in its explicit increment.
+In the final iteration, the uppermost soil cell of thickness ``\Delta z`` is therefore corrected by ``-\Delta t\,(f Q_\text{base}^{n+1} - f Q_\text{base}^n)/\Delta z``, with ``f Q_\text{base}^{n+1} = A - \Lambda T^{n+1}``, and `snow_basal_heat_flux` and `soil_heat_flux` are updated to the basal flux applied in the step (see [`compute_implicit_snow_basal_flux_correction!`](@ref)); `snow_surface_heat_flux` is not changed.
+The snow is solved before the soil, which then carries the correction into its explicit stage, so that the snow–soil column changes its energy by exactly ``\Delta t`` times the flux ``(1 - f) G^{sf} + f Q_\text{top}^n`` of the surface energy balance, plus the precipitation and sublimation terms, and the skin energy balance holds with the stored fluxes.
+The snow energy is solved before the meltwater drainage in one [`BlockOperator`](@ref), so that the drainage sees the ice content of ``\bar{U}^{n+1}`` (see [Implicit meltwater drainage](@ref)).
+
+The explicit snow-top flux keeps a stability limit of its own, set by the sensitivity ``\partial Q_\text{top}/\partial T`` of the demand, i.e. the conduction through the upper half of the pack in series with the sensitivity of the radiative and turbulent fluxes to the skin temperature.
+The implicit basal conduction damps the step, and the step is stable at any ``\Delta t`` where ``\partial Q_\text{top}/\partial T \le \Lambda``.
+The soil temperature is lagged, so large steps damp the response of the snow temperature to the soil.
+
+```@docs; canonical = false
+varname(::SnowEnergyTemperatureClosure)
+
+implicit_operator(snow::SingleLayerSnow, state, grid, ::Val{:snow_energy})
+
+linearize!(operator::DiagonalOperator, rhs, state, grid, snow::SingleLayerSnow, soil::Optional{AbstractSoil}, constants::PhysicalConstants, explicit_stages::NamedTuple, Δt, ::Iteration{:snow_energy})
+
+implicit_update!(state, grid, snow::SingleLayerSnow, soil::Optional{AbstractSoil}, constants::PhysicalConstants, operator::DiagonalOperator, explicit_stages::NamedTuple, Δt, ::Iteration{:snow_energy})
+
+compute_implicit_snow_heat_conduction_coefficients
+
+compute_implicit_snow_heat_conduction_thickness
+
+compute_implicit_snow_energy_coefficients!
+
+compute_implicit_snow_energy_update!
+
+compute_implicit_snow_basal_flux_correction!
 ```

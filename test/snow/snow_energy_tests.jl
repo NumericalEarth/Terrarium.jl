@@ -127,9 +127,9 @@ using Test
             d_snow = max(W_snow * ρ_w / ρ_snow, d_min)
             T_soil = only(Array(interior(state.ground_temperature)))
             T_snow = only(Array(interior(state.snow_temperature)))
-            R_soil = Δz_soil / (2κ_soil)
-            R_snow = d_snow / (2κ_snow)
-            return (T_soil - T_snow) / (R_soil + R_snow)
+            r_soil = Δz_soil / (2κ_soil)
+            r_snow = d_snow / (2κ_snow)
+            return (T_soil - T_snow) / (r_soil + r_snow)
         end
 
         # thick snow: still finite and matches the series-resistance formula

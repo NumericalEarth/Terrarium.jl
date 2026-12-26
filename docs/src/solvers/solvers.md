@@ -75,7 +75,7 @@ u^{n+1,m+1} = g\left(u^{n+1,m}\right)\,,
 ```
 where ``g(v)`` denotes the solution of the linear system with coefficients evaluated at ``v``. A fixed point ``u = g(u)`` is a solution of ``F(u) = 0``, and the iteration ``u^{n+1,m+1} = g(u^{n+1,m})`` starting from ``u^{n+1,0} = u^n`` is the Picard (fixed-point) iteration [CeliaEtAl1990](@cite). With a single iteration, it is the linearly implicit scheme common in land surface models [bonanClimateChangeTEMSoilMoisture2019](@cite).
 
-[`Picard`](@ref) performs a fixed number of iterations configurable by the user (default: `Picard(NF; iterations = 2)`). For the operator of a single variable, its solver-level `implicit_step!` runs a fixed number of iterations, each of which calls the process hooks [`linearize!`](@ref), [`solve!`](@ref), [`implicit_update!`](@ref), and [`implicit_closure!`](@ref) of the variable (see [Process hooks](@ref imex-process-hooks)). For a [`SplitOperator`](@ref), it runs these iterations for each component in turn. Since each variable forms its explicit stage as its current field plus the explicit increment when it is solved, each component after the first is stepped from the state left by the components solved before it, as in a sequential split: changes that their closures make to its prognostic field (e.g. the heat moved with the water redistributed by the soil hydrology closure) are kept.
+[`Picard`](@ref) performs a fixed number of iterations configurable by the user (default: `Picard(NF; iterations = 2)`). For the operator of a single variable, its solver-level `implicit_step!` runs a fixed number of iterations, each of which calls the process hooks [`linearize!`](@ref), [`solve!`](@ref), [`implicit_update!`](@ref), and [`implicit_closure!`](@ref) of the variable (see [Process hooks](@ref imex-process-hooks)). For a [`SplitOperator`](@ref), it runs these iterations for each component in turn, and for a [`BlockOperator`](@ref), it sweeps the hooks over the variables of the block in each iteration (see [Block operators](@ref)). Since each variable forms its explicit stage as its current field plus the explicit increment when it is solved, each component after the first is stepped from the state left by the components solved before it, as in a sequential split: changes that their closures make to its prognostic field (e.g. the heat moved with the water redistributed by the soil hydrology closure) are kept.
 
 ```@docs; canonical = false
 Picard
@@ -87,6 +87,14 @@ A [`SplitOperator`](@ref) holds the operators of several variables in a `NamedTu
 
 ```@docs; canonical = false
 SplitOperator
+```
+
+### Block operators
+
+A [`BlockOperator`](@ref) holds the operators of variables that a process solves together, in a `NamedTuple` keyed by variable name, and can be a component of a [`SplitOperator`](@ref), keyed by a group name. Unlike the components of a `SplitOperator`, the variables of a block are iterated together: [`Picard`](@ref) first forms the explicit stages ``u^+`` of all variables of the block, and each of its iterations then sweeps the process hooks over the variables in order (block Gauss–Seidel), so that each variable sees the latest iterate of the variables before it in the sweep; `final` is `true` in the last sweep only. The hooks of a block member receive the `NamedTuple` of the explicit stages of all variables of the block instead of the stage of their own variable, so that a variable whose implicit step depends on the explicit stage of another can read it. The implicitly integrated variables of the snow form one block in [`SnowModel`](@ref) and [`LandModel`](@ref) (see [Implicit meltwater drainage](@ref)).
+
+```@docs; canonical = false
+BlockOperator
 ```
 
 ### Tridiagonal operator

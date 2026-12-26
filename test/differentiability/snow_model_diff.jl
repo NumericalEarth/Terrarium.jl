@@ -98,7 +98,7 @@ end
     dQ_dTsnow = only(Array(interior(dstate.snow_temperature)))
     @test isfinite(dQ_dTsoil)
     @test isfinite(dQ_dTsnow)
-    # Q_base is linear in both temperatures with equal and opposite slopes: 1/(R_soil+R_snow)
+    # Q_base is linear in both temperatures with equal and opposite slopes: κ_base/Δz_base
     @test dQ_dTsoil > 0
     @test dQ_dTsoil ≈ -dQ_dTsnow
 end
