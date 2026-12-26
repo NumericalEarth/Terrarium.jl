@@ -87,6 +87,7 @@ resolution, with one record per calendar month (January to December).
 | `swvl1`  | Volumetric soil water layer 1 (0–7 cm) | m³/m³ |
 | `lai_lv` | Leaf area index, low vegetation | m²/m² |
 | `lai_hv` | Leaf area index, high vegetation | m²/m² |
+| `fal`    | Forecast albedo | fraction (0–1) |
 """
 struct ERA5LandMonthlyClimatology{grid} <: AbstractLandAsset end
 
@@ -95,7 +96,7 @@ ERA5LandMonthlyClimatology(resolution::AssetGrid = native) = ERA5LandMonthlyClim
 artifact_name(::ERA5LandMonthlyClimatology{native}) = "era5-land-monthly-climatology"
 native_grid(::ERA5LandMonthlyClimatology{native}) = RingGrids.FullClenshawGrid(900)
 
-varnames(::ERA5LandMonthlyClimatology) = ["skt", "stl1", "src", "swvl1", "lai_lv", "lai_hv"]
+varnames(::ERA5LandMonthlyClimatology) = ["skt", "stl1", "src", "swvl1", "lai_lv", "lai_hv", "fal"]
 format(::ERA5LandMonthlyClimatology) = NetCDF()
 data_indices(::ERA5LandMonthlyClimatology) = (:, :, :)
 

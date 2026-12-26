@@ -31,9 +31,9 @@ lazy = true
     url = "https://syncandshare.lrz.de/dl/fiJM3bipLqZFDwbNSorMVM/era5_land_leaf_area_index_daily_climatology_1980-2010_N72.nc.tar.gz"
 
 [era5-land-monthly-climatology]
-git-tree-sha1 = "753796146381f5758ecdd2e2905b90a2e1d635cf"
+git-tree-sha1 = "35f63f65d1dbc5ba80c46743dae53421bf36f09e"
 lazy = true
 
     [[era5-land-monthly-climatology.download]]
-    sha256 = "e11aa5df44c80490a32909c5e6fe6d462759ba7b699285d7cc8ce0b2d306a234"
+    sha256 = "66caedb220071113185b8c79ebd94aecfa797a80a302c517e02de7d650d32540"
     url = "https://syncandshare.lrz.de/dl/fiHHerL3VFTNF8P3fQ4x2N/era5_land_monthly_climatology_1980-2010.nc.tar.gz"
