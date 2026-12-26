@@ -21,28 +21,30 @@ abstract type AbstractLandAsset end
 """
     $TYPEDEF
 
-Time-invariant spatial fields from ERA5-Land at the native 0.1° x 0.1° resolution.
+Time-invariant spatial fields from ERA5-Land at the native 0.1° x 0.1° resolution. The fields have no time
+dimension; the time stamp of each field in the source data is stored in its `valid_time` attribute.
 
 | Variable | Description | Units |
 |:---------|:------------|:------|
-| `cvh`  | High vegetation cover | fraction (0–1) |
-| `lsm`  | Land-sea mask (fraction of land) | fraction (0–1) |
-| `tvl`  | Type of low vegetation | categorical index |
-| `cvl`  | Low vegetation cover | fraction (0–1) |
-| `z`    | Surface geopotential (orography × g) | m²/s² |
-| `slt`  | Soil type | categorical index |
-| `dl`   | Lake total depth | m |
+| `glm`  | Glacier mask | fraction (0–1) |
 | `cl`   | Lake cover | fraction (0–1) |
-| `si10` | 10 metre wind speed | m/s |
+| `cvh`  | High vegetation cover | fraction (0–1) |
+| `cvl`  | Low vegetation cover | fraction (0–1) |
+| `lshf` | Lake shape factor | dimensionless |
+| `dl`   | Lake total depth | m |
+| `z`    | Surface geopotential (orography × g) | m²/s² |
+| `lsm`  | Land-sea mask (fraction of land) | fraction (0–1) |
+| `slt`  | Soil type | categorical index |
 | `tvh`  | Type of high vegetation | categorical index |
+| `tvl`  | Type of low vegetation | categorical index |
 """
 struct ERA5LandInvariants <: AbstractLandAsset end
 
 artifact_name(::ERA5LandInvariants) = "era5-land-invariants"
-varnames(::ERA5LandInvariants) = ["cvh", "lsm", "tvl", "cvl", "z", "slt", "dl", "cl", "si10", "tvh"]
+varnames(::ERA5LandInvariants) = ["glm", "cl", "cvh", "cvl", "lshf", "dl", "z", "lsm", "slt", "tvh", "tvl"]
 format(::ERA5LandInvariants) = NetCDF()
 native_grid(::ERA5LandInvariants) = RingGrids.FullClenshawGrid(900)
-data_indices(::ERA5LandInvariants) = (:, :, 5)
+data_indices(::ERA5LandInvariants) = (:, :)
 
 """
     $TYPEDEF

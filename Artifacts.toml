@@ -7,12 +7,12 @@ lazy = true
     url = "https://syncandshare.lrz.de/dl/fiN9jwH3S1TfJ8N4ExMCwR/era5_land_2024_N72.nc.tar.gz"
 
 [era5-land-invariants]
-git-tree-sha1 = "774f5bc203d845fded98bfd8cc48d5f6a5e6deb6"
+git-tree-sha1 = "5044f5fd2e43e94ba0354d8b194f10ea8ae2a9e3"
 lazy = true
 
     [[era5-land-invariants.download]]
-    sha256 = "6b556983c7cec6c10337a1532f95ba7ab42ddfe73556e2f8eedd541d1e7050ca"
-    url = "https://syncandshare.lrz.de/dl/fiDVufWFritjBSp8uWZ3Pj/era5_land_invariants.nc.tar.gz"
+    sha256 = "e65a9b8ba226bf584147cecf16144f212c470f0d23e15d703d62e0d10bfa0e32"
+    url = "https://syncandshare.lrz.de/dl/fiYDUuFwcxcaAsA6Ac2kVH/era5_land_invariants.nc.tar.gz"
 
 [era5-land-leaf-area-index]
 git-tree-sha1 = "2242570751e54859e9115f1139de9570aae9d266"
