@@ -25,7 +25,7 @@ using Oceananigans.Grids: AbstractGrid, RectilinearGrid, CallableDiscretization,
     LatitudeLongitudeGrid, Periodic, Flat, Bounded, halo_size, isrectilinear, nodes, topology,
     xnodes, ynodes, znodes, λnodes, φnodes, znode, zspacings, ξnode, ηnode, rnode, ZDirection
 using Oceananigans.Operators: ∂zᵃᵃᶜ, ∂zᵃᵃᶠ, ℑzᵃᵃᶠ, Δzᵃᵃᶜ, Δzᵃᵃᶠ
-using Oceananigans.OutputReaders: FieldTimeSeries
+using Oceananigans.OutputReaders: FieldTimeSeries, Cyclical
 using Oceananigans.Solvers: BatchedTridiagonalSolver
 using Oceananigans.Simulations: Simulation, run!, timestepper, TimeStepWizard, conjure_time_step_wizard!, Callback, add_callback!
 using Oceananigans.TimeSteppers: Clock, update_state!, time_step!, tick!, tick_stage!, reset!
@@ -135,7 +135,7 @@ export ColumnGrid, ColumnRingGrid, LandGrid
 export create_land_grid, ground_domain, snow_domain, canopy_domain
 include("grids/grids.jl")
 
-export ERA5LandForcings, ERA5LandInvariants, ERA5LandLeafAreaIndex
+export ERA5LandForcings, ERA5LandInvariants, ERA5LandDailyLeafAreaIndex, ERA5LandMonthlyClimatology, TimeAverage
 include("input_output/assets.jl")
 
 export InputSource, InputSources, FieldInputSource, FieldTimeSeriesInputSource

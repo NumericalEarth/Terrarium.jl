@@ -137,11 +137,15 @@ snowfall = deaccumulate(sf)                                                   # 
 rainfall = max.(total_precipitation .- snowfall, zero(NF))                    # liquid = total - snow
 
 # ## Prescribed LAI climatology
-# The `ERA5LandLeafAreaIndex` asset holds a daily LAI climatology (1980–2010) at ~1° (N72)
-# resolution; `cycle = true` repeats it every year over the whole simulation. We use the
-# high-vegetation LAI (`lai_hv`).
-lai_asset = ERA5LandLeafAreaIndex(Terrarium.N72)
-lai_highveg = Terrarium.load_asset(lai_asset, "lai_hv"; NF, fill_value = zero(NF))
+# The [`ERA5LandMonthlyClimatology`](@ref) asset holds monthly climatologies (1980–2010) of ERA5-Land surface
+# variables, including the leaf area index, at the native 0.1° resolution. We use the sum of the high- and
+# low-vegetation LAI (`lai_hv` and `lai_lv`). Each `FieldTimeSeries` averages the twelve monthly means over each
+# cell of the model grid once, so that the native data need not be regridded at every time step, and repeats them
+# every year over the whole simulation, with times counted from January 1st. Columns without ERA5-Land data get zero
+# LAI.
+lai_fts = FieldTimeSeries(ERA5LandMonthlyClimatology(), "lai_hv", grid; fill_value = zero(NF))
+lai_lowveg_fts = FieldTimeSeries(ERA5LandMonthlyClimatology(), "lai_lv", grid; fill_value = zero(NF))
+lai_fts .+= lai_lowveg_fts
 
 # ## Coupled land model
 # We assemble the [`LandModel`](@ref) from its process components. The soil simulates transient heat conduction
@@ -162,8 +166,8 @@ land = LandModel(grid; soil, vegetation, snow, atmosphere, initializer)
 
 # ## Assembling the input sources
 # Each converted field becomes a time-varying [`InputSource`](@ref) bound to the model grid. The
-# meteorological forcings and the LAI climatology are regridded from their native N72 grids onto the
-# model grid (this is a no-op at the default resolution). We anchor every source to a common `reftime`
+# meteorological forcings are regridded from their native N72 grid onto the model grid (this is a no-op at the
+# default resolution), while the LAI climatology was already regridded above. We anchor every source to a common `reftime`
 # (the first record of the meteorological file) so the de-accumulated fluxes — whose time axis starts
 # one hour later — stay aligned in time with the instantaneous fields; simulation time `t = 0` then
 # corresponds to the start of the forcing year.
@@ -178,14 +182,7 @@ inputs = InputSources(
     InputSource(grid, snowfall; name = :snowfall, units = u"m/s", reftime, source_grid = forcing_grid),
     InputSource(grid, shortwave_down; name = :surface_shortwave_down, units = u"W/m^2", reftime, source_grid = forcing_grid),
     InputSource(grid, longwave_down; name = :surface_longwave_down, units = u"W/m^2", reftime, source_grid = forcing_grid),
-    InputSource(
-        grid, lai_highveg;
-        name = :leaf_area_index,
-        source_grid = Terrarium.native_grid(lai_asset),
-        timedim = :dayofyear,
-        cycle = true,
-        domain = Terrarium.Canopy()
-    ),
+    InputSource(lai_fts; name = :leaf_area_index, reftime, domain = Terrarium.Canopy()),
 )
 
 # ## Initial conditions

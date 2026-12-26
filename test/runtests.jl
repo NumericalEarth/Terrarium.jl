@@ -50,6 +50,7 @@ if MAIN_TESTS
         include("inputs/namespaced_inputs.jl")
         include("inputs/input_forcing.jl")
         include("inputs/raster_inputs.jl")
+        include("inputs/monthly_climatology.jl")
     end
 
     @testset "Timestepping" begin
