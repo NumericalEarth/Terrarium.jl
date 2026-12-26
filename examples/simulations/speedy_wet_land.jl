@@ -100,13 +100,22 @@ vegetation = PrescribedVegetation(eltype(land_grid))
 surface_energy_balance = SurfaceEnergyBalance(eltype(land_grid); albedo = DiagnosticAlbedo(eltype(land_grid)))
 
 # The initial conditions use mean annual values of the ERA5-Land monthly climatology: the average of the twelve
-# calendar months is computed at the native resolution and then regridded onto our ring grid (on the CPU).
-# The climatology is undefined (NaN) over the ocean.
+# calendar months is computed at the native resolution and then averaged over each cell of our ring grid (on the CPU).
+# The climatology is undefined (NaN) over the ocean, so the cell average is taken over the native points with data
+# only: the values and a mask of the valid points are averaged separately with `RingGrids.grid_cell_average!`, and the
+# former is divided by the latter. Cells without any valid native point remain undefined (0/0 = NaN).
 function era5_land_annual_mean(asset, name, ring_grid)
     monthly = Float32.(Array(Terrarium.load_asset(asset, name; NF = Float32))) # (longitude, latitude, month)
-    annual = dropdims(mean(monthly; dims = 3); dims = 3)
-    annual_native = RingGrids.Field(vec(annual), Terrarium.native_grid(asset))
-    return RingGrids.interpolate(on_architecture(CPU(), ring_grid), annual_native)
+    annual = vec(dropdims(mean(monthly; dims = 3); dims = 3))
+    valid = isfinite.(annual)
+    native_grid = Terrarium.native_grid(asset)
+    values_native = RingGrids.Field(ifelse.(valid, annual, 0.0f0), native_grid)
+    weights_native = RingGrids.Field(Float32.(valid), native_grid)
+    cpu_ring_grid = on_architecture(CPU(), ring_grid)
+    values = RingGrids.grid_cell_average!(RingGrids.Field(Float32, cpu_ring_grid), values_native)
+    weights = RingGrids.grid_cell_average!(RingGrids.Field(Float32, cpu_ring_grid), weights_native)
+    values.data ./= weights.data
+    return values
 end
 
 # The initial soil temperature profiles are linear in depth via [`QuasiThermalSteadyState`](@ref), with the
@@ -115,8 +124,7 @@ end
 mean_soil_temperature = era5_land_annual_mean(era5_land_climatology, "stl1", ring_grid)
 mean_soil_temperature.data .-= 273.15f0 # K to °C
 
-# The climatology is undefined over the ocean, so some coastal land columns of our grid may not have a value
-# after regridding. For these, we fall back to a simple latitude-dependent climatology given by
+# Land columns of our grid whose cell contains no ERA5-Land data, if any, have no value. For these, we fall back to a simple latitude-dependent climatology given by
 # [`LatitudinalClimatology`](@ref).
 _, ring_lat = RingGrids.get_lonlats(on_architecture(CPU(), ring_grid)) # in radians
 fallback = LatitudinalClimatology(Float32)
@@ -135,7 +143,7 @@ energy_initializer = QuasiThermalSteadyState(Float32; Qgeo = 0.05f0)
 # soil layer; the soil below the water table (5 m depth by default) is fully saturated.
 mean_vwc = era5_land_annual_mean(era5_land_climatology, "swvl1", ring_grid)
 
-# As for the temperature, the climatology is undefined for some coastal columns, for which we fall back to the
+# As for the temperature, columns without ERA5-Land data, if any, fall back to the
 # global median water content.
 missing_vwc = .!isfinite.(mean_vwc.data)
 mean_vwc.data[missing_vwc] .= median(filter(isfinite, mean_vwc.data))
