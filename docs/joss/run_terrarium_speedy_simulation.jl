@@ -93,7 +93,7 @@ invariants_asset = ERA5LandInvariants()
 cover_highveg = interpolate_to_ring_grid(Terrarium.load_asset(invariants_asset, "cvh"; NF = Float32, fill_value = 0.0f0), invariants_asset)
 cover_lowveg = interpolate_to_ring_grid(Terrarium.load_asset(invariants_asset, "cvl"; NF = Float32, fill_value = 0.0f0), invariants_asset)
 
-lai_asset = ERA5LandLeafAreaIndex(Terrarium.N72)
+lai_asset = ERA5LandDailyLeafAreaIndex(Terrarium.N72)
 lai_highveg = Terrarium.load_asset(lai_asset, "lai_hv"; NF = Float32, fill_value = 0.0f0)
 lai_lowveg = Terrarium.load_asset(lai_asset, "lai_lv"; NF = Float32, fill_value = 0.0f0)
 @info "Loading LAI data"

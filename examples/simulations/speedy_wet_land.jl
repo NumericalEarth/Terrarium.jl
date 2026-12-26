@@ -72,7 +72,7 @@ ring_grid = spectral_grid.grid
 plot_land_field(field, z_idx = 1; kwargs...) = heatmap(RingGrids.Field(CPU(), interior(field)[:, 1, z_idx], land_grid); kwargs...)
 plot_speedy_field(field; kwargs...) = heatmap(on_architecture(CPU(), field); kwargs...)
 
-lai_asset = ERA5LandLeafAreaIndex(Terrarium.N72)
+lai_asset = ERA5LandDailyLeafAreaIndex(Terrarium.N72)
 lai_highveg = Terrarium.load_asset(lai_asset, "lai_hv"; NF = Float32, fill_value = 0.0f0)
 # all days of the year as layers, (grid point, day of year), interpolated onto the ring grid in a single batched call
 lai_highveg_data = Float32.(Array(lai_highveg)) # convert explicitly: materializing a lazily loaded raster can give an `Array{Any}`

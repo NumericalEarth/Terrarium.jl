@@ -137,10 +137,10 @@ snowfall = deaccumulate(sf)                                                   # 
 rainfall = max.(total_precipitation .- snowfall, zero(NF))                    # liquid = total - snow
 
 # ## Prescribed LAI climatology
-# The `ERA5LandLeafAreaIndex` asset holds a daily LAI climatology (1980–2010) at ~1° (N72)
+# The `ERA5LandDailyLeafAreaIndex` asset holds a daily LAI climatology (1980–2010) at ~1° (N72)
 # resolution; `cycle = true` repeats it every year over the whole simulation. We use the
 # high-vegetation LAI (`lai_hv`).
-lai_asset = ERA5LandLeafAreaIndex(Terrarium.N72)
+lai_asset = ERA5LandDailyLeafAreaIndex(Terrarium.N72)
 lai_highveg = Terrarium.load_asset(lai_asset, "lai_hv"; NF, fill_value = zero(NF))
 
 # ## Coupled land model

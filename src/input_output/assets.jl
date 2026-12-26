@@ -2,7 +2,7 @@
 abstract type FileFormat end
 struct NetCDF <: FileFormat end
 
-@enum AssetGrid native N72
+@enum AssetGrid native T32 T128 N72
 
 """$(TYPEDSIGNATURES)
 File extension (including the leading dot) used by files of the given [`FileFormat`](@ref).
@@ -54,19 +54,48 @@ Leaf area index daily climatology for 1980-2010 from ERA5-Land at the native 0.1
 | `lai_lv` | Leaf area index, low vegetation | m²/m² |
 | `lai_hv` | Leaf area index, high vegetation | m²/m² |
 """
-struct ERA5LandLeafAreaIndex{grid} <: AbstractLandAsset end
+struct ERA5LandDailyLeafAreaIndex{grid} <: AbstractLandAsset end
 
-ERA5LandLeafAreaIndex(resolution::AssetGrid = native) = ERA5LandLeafAreaIndex{resolution}()
+ERA5LandDailyLeafAreaIndex(resolution::AssetGrid = native) = ERA5LandDailyLeafAreaIndex{resolution}()
 
-artifact_name(::ERA5LandLeafAreaIndex{native}) = "era5-land-leaf-area-index"
-native_grid(::ERA5LandLeafAreaIndex{native}) = RingGrids.FullClenshawGrid(900)
+artifact_name(::ERA5LandDailyLeafAreaIndex{native}) = "era5-land-leaf-area-index"
+native_grid(::ERA5LandDailyLeafAreaIndex{native}) = RingGrids.FullClenshawGrid(900)
 
-artifact_name(::ERA5LandLeafAreaIndex{N72}) = "era5-land-leaf-area-index-N72"
-native_grid(::ERA5LandLeafAreaIndex{N72}) = RingGrids.FullGaussianGrid(72)
+artifact_name(::ERA5LandDailyLeafAreaIndex{N72}) = "era5-land-leaf-area-index-N72"
+native_grid(::ERA5LandDailyLeafAreaIndex{N72}) = RingGrids.FullGaussianGrid(72)
 
-varnames(::ERA5LandLeafAreaIndex) = ["lai_lv", "lai_hv"]
-format(::ERA5LandLeafAreaIndex) = NetCDF()
-data_indices(::ERA5LandLeafAreaIndex) = (:, :, :)
+varnames(::ERA5LandDailyLeafAreaIndex) = ["lai_lv", "lai_hv"]
+format(::ERA5LandDailyLeafAreaIndex) = NetCDF()
+data_indices(::ERA5LandDailyLeafAreaIndex) = (:, :, :)
+
+# Deprecated name of `ERA5LandDailyLeafAreaIndex`; the macro also exports the old name.
+Base.@deprecate_binding ERA5LandLeafAreaIndex ERA5LandDailyLeafAreaIndex
+
+"""
+    $TYPEDEF
+
+Monthly climatology for 1980-2010 of ERA5-Land monthly mean surface variables at the native 0.1° x 0.1°
+resolution, with one record per calendar month (January to December).
+
+| Variable | Description | Units |
+|:---------|:------------|:------|
+| `skt`    | Skin temperature | K |
+| `stl1`   | Soil temperature level 1 (0–7 cm) | K |
+| `src`    | Skin reservoir content | m of water equivalent |
+| `swvl1`  | Volumetric soil water layer 1 (0–7 cm) | m³/m³ |
+| `lai_lv` | Leaf area index, low vegetation | m²/m² |
+| `lai_hv` | Leaf area index, high vegetation | m²/m² |
+"""
+struct ERA5LandMonthlyClimatology{grid} <: AbstractLandAsset end
+
+ERA5LandMonthlyClimatology(resolution::AssetGrid = native) = ERA5LandMonthlyClimatology{resolution}()
+
+artifact_name(::ERA5LandMonthlyClimatology{native}) = "era5-land-monthly-climatology"
+native_grid(::ERA5LandMonthlyClimatology{native}) = RingGrids.FullClenshawGrid(900)
+
+varnames(::ERA5LandMonthlyClimatology) = ["skt", "stl1", "src", "swvl1", "lai_lv", "lai_hv"]
+format(::ERA5LandMonthlyClimatology) = NetCDF()
+data_indices(::ERA5LandMonthlyClimatology) = (:, :, :)
 
 """
     $TYPEDEF

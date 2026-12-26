@@ -51,9 +51,9 @@ land_mask = land_sea_frac .> 0.5
 grid = ColumnRingGrid(arch, NF, ExponentialSpacing(N = 10), land_mask.grid, land_mask)
 
 # ## Prescribed LAI climatology
-# The `ERA5LandLeafAreaIndex` asset holds a daily LAI climatology (1980–2010) at the native 0.1°
+# The `ERA5LandDailyLeafAreaIndex` asset holds a daily LAI climatology (1980–2010) at the native 0.1°
 # resolution. Note that, due to the high resolution, it may take a few minutes to download the data.
-lai_asset = ERA5LandLeafAreaIndex()
+lai_asset = ERA5LandDailyLeafAreaIndex()
 lai_asset_path = Terrarium.get_asset(lai_asset)
 
 # We next load the asset into a `RasterStack` with `lazy = true` to avoid loading the full dataset.

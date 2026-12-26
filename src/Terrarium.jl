@@ -135,7 +135,7 @@ export ColumnGrid, ColumnRingGrid, LandGrid
 export create_land_grid, ground_domain, snow_domain, canopy_domain
 include("grids/grids.jl")
 
-export ERA5LandForcings, ERA5LandInvariants, ERA5LandLeafAreaIndex
+export ERA5LandForcings, ERA5LandInvariants, ERA5LandDailyLeafAreaIndex, ERA5LandMonthlyClimatology
 include("input_output/assets.jl")
 
 export InputSource, InputSources, FieldInputSource, FieldTimeSeriesInputSource
