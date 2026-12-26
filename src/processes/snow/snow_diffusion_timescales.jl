@@ -3,7 +3,7 @@
 #####
 
 # Fallback: no snow ⇒ no additional diffusive restriction.
-cell_diffusion_timescale(state, grid, ::Nothing, constants::PhysicalConstants) = convert(eltype(grid), Inf)
+cell_diffusion_timescale(state, grid, ::Nothing, constants::PhysicalConstants, args...) = convert(eltype(grid), Inf)
 
 """
     $TYPEDSIGNATURES
@@ -15,9 +15,17 @@ the [`cell_diffusion_timescale`](@ref) pattern used for soil. Uses the same floo
 ([`compute_snow_surface_heat_flux`](@ref), [`compute_snow_basal_heat_flux`](@ref)), so the reported
 timescale reflects the stability limit of the discretization as implemented — the floor bounds it below
 for a vanishing pack, while a genuinely thick pack still reports its own (longer, less restrictive)
-timescale rather than being pinned to the floor.
+timescale rather than being pinned to the floor. Returns `Inf` if the snow is integrated implicitly
+(`timestepping`, see [`timestepping`](@ref timestepping(::AbstractTimeStepper, ::Any, ::AbstractSnow))).
 """
-function cell_diffusion_timescale(state, grid, snow::SingleLayerSnow, constants::PhysicalConstants)
+function cell_diffusion_timescale(state, grid, snow::SingleLayerSnow, constants::PhysicalConstants, timestepping::Timestepping = Explicit())
+    return snow_diffusion_timescale(state, grid, snow, constants, timestepping)
+end
+
+# Explicit snow heat conduction is diffusively limited; implicit is not.
+snow_diffusion_timescale(state, grid, snow::SingleLayerSnow, constants, ::Implicit) = convert(eltype(grid), Inf)
+
+function snow_diffusion_timescale(state, grid, snow::SingleLayerSnow, constants, ::Explicit)
     fields = get_fields(state, snow)
     τ = KernelFunctionOperation{Center, Center, Nothing}(
         compute_snow_diffusion_timescale, grid, fields, snow, constants

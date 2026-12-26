@@ -6,7 +6,7 @@ using Terrarium: AbstractGrid, AbstractIMEX, AbstractTimeStepper, AbstractVariab
 module IMEXTestTypes
 
     using Terrarium
-    using Terrarium: AbstractGrid, AbstractIMEX, AbstractTimeStepper, AbstractVariable, Implicit, prognostic, XY
+    using Terrarium: AbstractGrid, AbstractIMEX, AbstractTimeStepper, AbstractVariable, Explicit, Implicit, prognostic, XY
 
     # A mock implicit timestepper used only to verify IMEX routing. Its update is deliberately distinct
     # from forward Euler (u += 2·∂u∂t·Δt) so we can tell which sub-stepper integrated which variable.
@@ -103,6 +103,12 @@ module IMEXTestTypes
     end
 
     Terrarium.timestepping(::AbstractVariable{:b}, ::LinearModel, ::AbstractIMEX) = Implicit()
+
+    # A timestepper that routes the two snow variables to different classes, which the snow rejects.
+    struct MismatchedSnowStepper{NF} <: AbstractTimeStepper{NF} end
+
+    Terrarium.timestepping(::MismatchedSnowStepper) = Explicit()
+    Terrarium.timestepping(::MismatchedSnowStepper, ::Terrarium.StateVariables, ::Val{:snow_energy}) = Implicit()
 end
 
 @testset "Single timestepper integrates all prognostic variables" begin
@@ -373,7 +379,7 @@ end
     # Richards-equation hydrology is the default of `SoilHydrology`
     @test SoilHydrology(Float64).vertical_flow isa RichardsEq
     # soil and land models (with Richards hydrology by default) default to IMEX with the step taken from the explicit partner
-    for (model, Δt) in ((SoilModel(grid), 3600), (LandModel(grid), 900), (LandModel(grid; vegetation = nothing), 900))
+    for (model, Δt) in ((SoilModel(grid), 3600), (LandModel(grid), 3600), (LandModel(grid; vegetation = nothing), 3600))
         @test model.timestepper isa IMEX{Float64, ForwardEuler{Float64}, <:BackwardEuler{Float64}}
         @test Terrarium.default_dt(model.timestepper) == Δt
     end
@@ -384,21 +390,40 @@ end
     end
 end
 
-@testset "LandModel routes the snow meltwater drainage implicitly under IMEX" begin
+@testset "LandModel routes the snow heat conduction and meltwater drainage implicitly under IMEX" begin
     grid = ColumnGrid(CPU(), Float64, UniformSpacing(Δz = 0.1, N = 10))
     soil = SoilEnergyWaterCarbon(Float64; hydrology = SoilHydrology(Float64, NoFlow()))
     integrator = initialize(LandModel(grid; soil, vegetation = nothing))
     state = integrator.state
     @test timestepping(state, Val(:snow_water_equivalent)) === Implicit()
-    @test timestepping(state, Val(:snow_energy)) === Explicit()
-    # one `SplitOperator` with the soil operators followed by the snow operator
-    operators = state.timestepper_cache.implicit.operator.operators
-    @test keys(operators) == (:internal_energy, :snow_water_equivalent)
+    @test timestepping(state, Val(:snow_energy)) === Implicit()
+    # one `SplitOperator` with the snow block (energy before drainage) followed by the soil operators
+    operator = state.timestepper_cache.implicit.operator
+    operators = operator.operators
+    @test keys(operators) == (:snow, :internal_energy)
     @test operators.internal_energy isa TridiagonalOperator
-    @test operators.snow_water_equivalent isa DiagonalOperator
-    # the drainage is linearized in the liquid fraction
+    @test operators.snow isa Terrarium.BlockOperator
+    @test keys(operators.snow.operators) == (:snow_energy, :snow_water_equivalent)
+    @test operators.snow.operators.snow_energy isa DiagonalOperator
+    @test operators.snow.operators.snow_water_equivalent isa DiagonalOperator
+    @test Terrarium.split_variable_names(operator) == (:snow_energy, :snow_water_equivalent, :internal_energy)
+    # the heat conduction is solved in the snow temperature and the drainage in the liquid fraction
+    @test state.timestepper_cache.implicit.workspaces.snow_energy.iteration ==
+        Terrarium.Iteration(:snow_energy; target = :snow_temperature)
     @test state.timestepper_cache.implicit.workspaces.snow_water_equivalent.iteration ==
         Terrarium.Iteration(:snow_water_equivalent; target = :snow_liquid_fraction)
+    # implicit snow and soil heat conduction impose no diffusive time step restriction
+    @test isinf(Terrarium.cell_diffusion_timescale(integrator))
+    # a standalone snow model integrates both snow variables implicitly, as one block
+    snow_integrator = initialize(SnowModel(grid; timestepper = IMEX(ForwardEuler(Float64), BackwardEuler(Float64))))
+    @test timestepping(snow_integrator.state, Val(:snow_energy)) === Implicit()
+    @test Terrarium.split_variable_names(snow_integrator.state.timestepper_cache.implicit.operator) == (:snow_energy, :snow_water_equivalent)
+    # the snow variables share one timestepping class
+    land = integrator.model
+    @test timestepping(land.timestepper, state, land.snow) === Implicit()
+    @test timestepping(ForwardEuler(Float64), state, land.snow) === Explicit()
+    @test timestepping(land.timestepper, state, nothing) === Explicit()
+    @test_throws AssertionError timestepping(IMEXTestTypes.MismatchedSnowStepper{Float64}(), state, land.snow)
     # without snow, only the soil is implicit
     integrator = initialize(LandModel(grid; soil, vegetation = nothing, snow = nothing))
     @test keys(integrator.state.timestepper_cache.implicit.operator.operators) == (:internal_energy,)
@@ -470,3 +495,87 @@ module IMEXSoilRoutingTests
     end
 
 end # module IMEXSoilRoutingTests
+
+# A `BlockOperator` of two linearly coupled variables, `∂a/∂t = 1 − k (a − b)` and `∂b/∂t = −k (b − a)`, with the
+# exchange term implicit and solved by block Gauss–Seidel sweeps with a `DiagonalOperator` per variable
+module IMEXBlockTypes
+
+    using Terrarium
+    using Terrarium: AbstractGrid, AbstractIMEX, AbstractVariable, Implicit, Iteration, prognostic, XY
+
+    const EXCHANGE_RATE = 1.0e-3
+
+    # Names of the explicit stages seen by the hooks, to check that each hook sees those of the whole block
+    const SEEN_STAGES = Set{Tuple}()
+
+    @kwdef struct ExchangeModel{NF, Grid <: AbstractGrid{NF}, TS <: Terrarium.AbstractTimeStepper} <: Terrarium.AbstractModel{NF, Grid}
+        grid::Grid
+        initializer = DefaultInitializer(eltype(grid))
+        timestepper::TS = ForwardEuler(eltype(grid))
+    end
+
+    Terrarium.variables(::ExchangeModel) = (
+        prognostic(:a, XY()),
+        prognostic(:b, XY()),
+    )
+    Terrarium.compute_auxiliary!(state, ::ExchangeModel) = nothing
+    # explicit terms only: the exchange is implicit
+    function Terrarium.compute_tendencies!(state, ::ExchangeModel)
+        set!(state.tendencies.a, 1.0)
+        set!(state.tendencies.b, 0.0)
+        return nothing
+    end
+
+    Terrarium.timestepping(::AbstractVariable, ::ExchangeModel, ::AbstractIMEX) = Implicit()
+
+    Terrarium.implicit_operator(model::ExchangeModel, state, names::Tuple{Vararg{Symbol}}) =
+        Terrarium.SplitOperator((block = Terrarium.BlockOperator(NamedTuple{names}(map(name -> DiagonalOperator(similar(getproperty(state, name))), names))),))
+
+    other(::Iteration{:a}) = :b
+    other(::Iteration{:b}) = :a
+
+    # backward Euler of u: (1 + Δt k) u − Δt k v = u⁺, with v at its latest iterate
+    function Terrarium.linearize!(operator::DiagonalOperator, rhs, state, ::ExchangeModel, explicit_stages::NamedTuple, Δt, iteration::Iteration{name}) where {name}
+        push!(SEEN_STAGES, keys(explicit_stages))
+        k = EXCHANGE_RATE
+        set!(operator.diagonal, 1 + Δt * k)
+        interior(rhs) .= interior(getproperty(explicit_stages, name)) .+ Δt * k .* interior(getproperty(state, other(iteration)))
+        return nothing
+    end
+    Terrarium.implicit_update!(state, ::ExchangeModel, ::DiagonalOperator, explicit_stages::NamedTuple, Δt, ::Iteration) = nothing
+    Terrarium.implicit_closure!(state, ::ExchangeModel, ::Iteration) = nothing
+end
+
+@testset "BlockOperator iterates its variables together" begin
+    grid = ColumnGrid(CPU(), Float64, UniformSpacing(Δz = 0.1, N = 1))
+    Δt = 3600.0
+    k = IMEXBlockTypes.EXCHANGE_RATE
+    a⁰, b⁰ = 2.0, 0.0
+    # exact backward Euler solution of the 2×2 system (1 + Δt k) a − Δt k b = a⁰ + Δt, (1 + Δt k) b − Δt k a = b⁰
+    c = 1 + Δt * k
+    d = Δt * k
+    a_exact = (c * (a⁰ + Δt) + d * b⁰) / (c^2 - d^2)
+    b_exact = (c * b⁰ + d * (a⁰ + Δt)) / (c^2 - d^2)
+    errors = map((1, 2, 60)) do iterations
+        timestepper = IMEX(ForwardEuler(Float64; Δt), BackwardEuler(Float64; solver = Picard(Float64; iterations)))
+        integrator = initialize(IMEXBlockTypes.ExchangeModel(grid; timestepper))
+        state = integrator.state
+        operator = state.timestepper_cache.implicit.operator
+        @test operator.operators.block isa Terrarium.BlockOperator
+        @test Terrarium.split_variable_names(operator) == (:a, :b)
+        set!(state.a, a⁰)
+        set!(state.b, b⁰)
+        empty!(IMEXBlockTypes.SEEN_STAGES)
+        timestep!(integrator, Δt)
+        # each hook sees the explicit stages of both variables
+        @test IMEXBlockTypes.SEEN_STAGES == Set([(:a, :b)])
+        # once converged, the total a + b gains exactly Δt (the exchange conserves it)
+        if iterations == 60
+            @test state.a[1, 1, 1] + state.b[1, 1, 1] ≈ a⁰ + b⁰ + Δt
+        end
+        abs(state.a[1, 1, 1] - a_exact) + abs(state.b[1, 1, 1] - b_exact)
+    end
+    # Gauss–Seidel sweeps converge to the backward Euler solution
+    @test errors[1] > errors[2] > errors[3]
+    @test errors[3] < 1.0e-10 * (a_exact + b_exact)
+end

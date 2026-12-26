@@ -22,6 +22,14 @@ variables(::SnowEnergyTemperatureClosure) = (
     auxiliary(:snow_liquid_fraction, Snow(XY()), bounds = UnitInterval, desc = "Liquid (unfrozen) fraction of the snow water substance"),
 )
 
+"""
+    $TYPEDSIGNATURES
+
+Name of the closure variable, `snow_temperature`, in which the implicit heat conduction of `snow_energy` is
+solved (see [`implicit_operator`](@ref)).
+"""
+varname(::SnowEnergyTemperatureClosure) = :snow_temperature
+
 # Process-level closure entry points (dispatch on the snow process, mirroring the soil interface).
 @inline closure!(state, grid, snow::SingleLayerSnow, constants::PhysicalConstants) =
     closure!(state, grid, get_closure(snow), snow, constants)

@@ -33,13 +33,10 @@ end
     $TYPEDSIGNATURES
 
 Snow→soil basal conductive heat flux `Q_base` (W/m²) at grid cell `i, j`, positive upward (soil → snow),
-as the series-resistance conduction between the soil's top half-cell and the snow layer:
-`Q_base = (T_soil − T_snow) / (Δz_soil/(2κ_soil) + d_snow/(2κ_snow))`. Both the local soil top-layer
-thermal conductivity `κ_soil` and the snow conductivity `κ_snow` are recovered from their respective
-composition/density schemes rather than stored. The snow-side conduction thickness is floored at
-[`min_snow_conduction_thickness`](@ref) as `d_snow → 0`, matching the floor used elsewhere in the snow
-thermodynamics; without the soil-side term this reduces to the previous snow-resistance-only closure,
-which is only valid once the soil resistance is genuinely negligible next to the (floored) snow's.
+`Q_base = κ_base (T_soil − T_snow) / Δz_base`, between the midpoints of the uppermost soil cell and the snow
+layer, `Δz_base = (Δz_soil + d_snow) / 2` apart, with the interface conductivity `κ_base` from
+[`compute_snow_basal_thermal_conductivity`](@ref). The snow thickness is floored at
+[`min_snow_conduction_thickness`](@ref).
 """
 @propagate_inbounds function compute_snow_basal_heat_flux(
         i, j, grid, fields,
@@ -47,25 +44,47 @@ which is only valid once the soil resistance is genuinely negligible next to the
         soil::AbstractSoil,
         constants::PhysicalConstants
     )
+    κ_soil = compute_soil_top_thermal_conductivity(i, j, grid, fields, soil)
+    Δz_soil = soil_top_thickness(i, j, grid)
+    ρ_snow = compute_snow_density(i, j, grid, fields, snow.density)
+    κ_snow = compute_thermal_conductivity(snow, constants.material, ρ_snow)
+    d_snow = max(fields.snow_depth[i, j], min_snow_conduction_thickness(i, j, grid, fields, snow))
+    T_soil = fields.ground_temperature[i, j]
+    T_snow = fields.snow_temperature[i, j]
+    κ_base = compute_snow_basal_thermal_conductivity(κ_soil, κ_snow, Δz_soil, d_snow)
+    Δz_base = (Δz_soil + d_snow) / 2
+    return κ_base * (T_soil - T_snow) / Δz_base
+end
+
+"""
+    $TYPEDSIGNATURES
+
+Return the thermal conductivity `κ_base` (W/m/K) of the snow–soil interface, the harmonic mean
+`κ_base = (Δz_soil + d_snow) / (Δz_soil / κ_soil + d_snow / κ_snow)` of the soil and snow conductivities
+weighted by the thickness `Δz_soil` of the uppermost soil cell and the snow thickness `d_snow`.
+"""
+@inline compute_snow_basal_thermal_conductivity(κ_soil, κ_snow, Δz_soil, d_snow) =
+    (Δz_soil + d_snow) / (Δz_soil / κ_soil + d_snow / κ_snow)
+
+"""
+    $TYPEDSIGNATURES
+
+Return the thermal conductivity `κ_soil` (W/m/K) of the uppermost soil cell at grid cell `i, j`.
+"""
+@propagate_inbounds function compute_soil_top_thermal_conductivity(i, j, grid, fields, soil::AbstractSoil)
     strat = get_stratigraphy(soil)
     hydrology = get_hydrology(soil)
     bgc = get_biogeochemistry(soil)
     energy = get_energy_balance(soil)
-    ground_grid = ground_domain(grid)
-    k = ground_grid.Nz
+    k = ground_domain(grid).Nz
     composition = soil_composition(i, j, k, grid, fields, strat, hydrology, bgc)
-    κ_soil = compute_thermal_conductivity(energy.thermal_properties, composition)
-    Δz_soil = Δzᵃᵃᶜ(i, j, k, ground_grid)
+    return compute_thermal_conductivity(energy.thermal_properties, composition)
+end
 
-    ρ_snow = compute_snow_density(i, j, grid, fields, snow.density)
-    κ_snow = compute_thermal_conductivity(snow, constants.material, ρ_snow)
-    d_snow = max(fields.snow_depth[i, j], min_snow_conduction_thickness(i, j, grid, fields, snow))
-
-    T_soil = fields.ground_temperature[i, j]
-    T_snow = fields.snow_temperature[i, j]
-    R_soil = Δz_soil / (2 * κ_soil)
-    R_snow = d_snow / (2 * κ_snow)
-    return (T_soil - T_snow) / (R_soil + R_snow)
+# Thickness of the uppermost soil cell at grid cell `i, j`.
+@propagate_inbounds function soil_top_thickness(i, j, grid)
+    ground_grid = ground_domain(grid)
+    return Δzᵃᵃᶜ(i, j, ground_grid.Nz, ground_grid)
 end
 
 """

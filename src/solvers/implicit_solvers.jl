@@ -101,7 +101,8 @@ end
 
 Process hook of the implicit solver. Fill the lagged coefficients of `operator` and the right-hand
 side `rhs` for variable `name` at the current iterate in `state`, given the explicit stage
-`explicit_stage` (`u⁺ = uⁿ + Δt G_exp`). The fallback throws an `ArgumentError`.
+`explicit_stage` (`u⁺ = uⁿ + Δt G_exp`), a `NamedTuple` of the explicit stages of all variables for a
+variable of a [`BlockOperator`](@ref). The fallback throws an `ArgumentError`.
 """
 function linearize!(operator::AbstractLinearOperator, rhs, state, model::AbstractModel, explicit_stage, Δt, ::Iteration{name}) where {name}
     throw(
@@ -115,7 +116,8 @@ end
     implicit_update!(state, model::AbstractModel, operator::AbstractLinearOperator, explicit_stage, Δt, ::Iteration{name})
 
 Process hook of the implicit solver. Update the prognostic variable `name` in `state` conservatively
-from the solved target and `explicit_stage`, using the fluxes implied by `operator`.
+from the solved target and `explicit_stage` (as in [`linearize!`](@ref)), using the fluxes implied by
+`operator`.
 """
 function implicit_update! end
 
