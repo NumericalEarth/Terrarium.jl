@@ -27,11 +27,16 @@ cpu_dt(v::Val, NF) = build_model(v, CPU(), NF).Δt
 # Soil with immobile water; the default hydrology is Richards flow, which only the Richards configurations below use
 noflow_soil(NF) = SoilEnergyWaterCarbon(NF; hydrology = SoilHydrology(NF, NoFlow()))
 
-# --- :soil_heat_column — minimal single-column SoilModel (heat conduction) --------------
+# Implicit heat conduction for the soil heat configurations with a prescribed surface temperature: the value
+# condition enters the boundary row of the implicit heat operator (the default `SoilModel` timestepper of a
+# `NoFlow` soil is `ForwardEuler`)
+soil_heat_timestepper(NF) = IMEX(ForwardEuler(NF), BackwardEuler(NF))
+
+# --- :soil_heat_column — minimal single-column SoilModel (implicit heat conduction) -------
 
 function build_model(::Val{:soil_heat_column}, arch, NF)
     grid = ColumnGrid(arch, NF, UniformSpacing(Δz = NF(0.2), N = 10))
-    model = SoilModel(grid; soil = noflow_soil(NF))
+    model = SoilModel(grid; soil = noflow_soil(NF), timestepper = soil_heat_timestepper(NF))
     # constant surface temperature; default (zero-flux) bottom boundary
     bcs = PrescribedSurfaceTemperature(:T_ub, NF(1))
     # linear initial temperature profile with depth (z ≤ 0)
@@ -45,7 +50,7 @@ end
 # Reactant.
 function build_model(::Val{:soil_heat_column_stretched}, arch, NF)
     grid = ColumnGrid(arch, NF, ExponentialSpacing(Δz_min = NF(0.05), Δz_max = NF(1), N = 10))
-    model = SoilModel(grid; soil = noflow_soil(NF))
+    model = SoilModel(grid; soil = noflow_soil(NF), timestepper = soil_heat_timestepper(NF))
     bcs = PrescribedSurfaceTemperature(:T_ub, NF(1))
     inits = (temperature = (x, z) -> NF(-1) - NF(0.05) * z,)
     return (; model, boundary_conditions = bcs, initializers = inits, Δt = NF(600))
@@ -55,10 +60,12 @@ end
 # `PrescribedSurfaceTemperature(:T_ub)` without a value makes the boundary condition hold a `Variable`
 # placeholder, which `getbc` resolves to the input field `T_ub` inside the halo-filling kernel, so the
 # `Variable` itself must be a valid (isbits) kernel argument. The input is a cyclical `FieldTimeSeries`
-# (four snapshots, 12 h period), so the boundary value also changes inside the compiled loop.
+# (four snapshots, 12 h period), so the boundary value also changes inside the compiled loop. Under implicit heat
+# conduction, `getbc` of the `Variable` is also evaluated by the kernel that fills the boundary rows of the
+# implicit heat operator.
 function build_model(::Val{:soil_heat_column_input_bc}, arch, NF)
     grid = ColumnGrid(arch, NF, UniformSpacing(Δz = NF(0.2), N = 10))
-    model = SoilModel(grid; soil = noflow_soil(NF))
+    model = SoilModel(grid; soil = noflow_soil(NF), timestepper = soil_heat_timestepper(NF))
     bcs = PrescribedSurfaceTemperature(:T_ub)
     # snapshots every 3 h; `Cyclical()` infers the period 4 × 3 h = 12 h from the spacing
     times = 0.0:(3 * 3600.0):(9 * 3600.0)
@@ -74,9 +81,9 @@ end
 # --- :soil_heat_column_implicit — :soil_heat_column with implicit heat conduction ---------
 # Same column as :soil_heat_column, integrated with `IMEX(ForwardEuler, BackwardEuler)` so that the
 # interior heat conduction runs through the `Picard` solver with a `TridiagonalOperator` (two Picard
-# iterations, so the in-step energy closure is traced as well). Value boundary conditions on
-# temperature are not supported by the implicit operator, so the surface is cooled by a constant
-# `SoilHeatFlux` instead of a prescribed surface temperature. The step is several times the explicit
+# iterations, so the in-step energy closure is traced as well). Unlike :soil_heat_column, the surface is
+# cooled by a constant `SoilHeatFlux`, so that the explicit boundary flux path of the implicit operator is
+# exercised as well. The step is several times the explicit
 # diffusive limit; the column stays thawed so the comparison does not hinge on the exact step at which
 # a cell enters the phase change interval, which CPU and XLA need not agree on.
 
@@ -148,7 +155,7 @@ end
 function build_model(::Val{:soil_heat_global}, arch, NF)
     rings = RingGrids.FullGaussianGrid(4)                 # small: 4 nlat_half
     grid = ColumnRingGrid(arch, NF, UniformSpacing(Δz = NF(0.2), N = 20), rings)  # default all-active mask
-    model = SoilModel(grid; soil = noflow_soil(NF))
+    model = SoilModel(grid; soil = noflow_soil(NF), timestepper = soil_heat_timestepper(NF))
 
     # smooth surface forcing as a function of column index x and time t (no indexed lookup);
     # the closure must capture only isbits values (no NF::Type!) to be a valid kernel argument

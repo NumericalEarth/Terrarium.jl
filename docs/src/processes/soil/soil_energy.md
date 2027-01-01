@@ -85,7 +85,7 @@ Water that crosses the column boundaries through flux boundary conditions on `sa
 The `Timestepping` trait argument of [`compute_tendencies!`](@ref soilenergy.dispatches) is the resolved [`timestepping`](@ref) class of `internal_energy` (see [Implicit-explicit time stepping](@ref)). It is [`Explicit`](@ref) unless the model is run with an [`IMEX`](@ref) timestepper, in which case it is [`Implicit`](@ref).
 
 - Under `Explicit()`, the tendency contains the full divergence of the diffusive and advective heat fluxes, [`compute_energy_tendency`](@ref), plus the flux boundary conditions.
-- Under `Implicit()`, the diffusive and advective heat fluxes through the *interior* cell faces are omitted, since they are integrated by the implicit sub-stepper. Only the diffusive fluxes through the two boundary faces of the column, via [`compute_boundary_energy_tendency`](@ref), and the heat of the water entering the column through them with the boundary Darcy flux, via [`compute_boundary_advective_energy_tendency`](@ref), remain. For flux boundary conditions the diffusive boundary fluxes vanish because the halo cells are filled with a zero gradient, and the boundary fluxes themselves enter through the flux boundary conditions on `internal_energy`. For a gradient boundary condition on `temperature`, they carry the prescribed flux ``-\kappa\, \partial T / \partial z`` through the boundary face. The heat of the water leaving the column through the boundary faces (e.g. by gravity drainage) is part of the implicit operator, at the temperature of the boundary cell at ``t^{n+1}``, so that an explicit drainage flux that overdraws the water of the boundary cell cannot remove more heat than the cell holds.
+- Under `Implicit()`, the diffusive and advective heat fluxes through the *interior* cell faces are omitted, since they are integrated by the implicit sub-stepper. Only the diffusive fluxes through the two boundary faces of the column, via [`compute_boundary_energy_tendency`](@ref), and the heat of the water entering the column through them with the boundary Darcy flux, via [`compute_boundary_advective_energy_tendency`](@ref), remain. For flux boundary conditions the diffusive boundary fluxes vanish because the halo cells are filled with a zero gradient, and the boundary fluxes themselves enter through the flux boundary conditions on `internal_energy`. For a gradient boundary condition on `temperature`, they carry the prescribed flux ``-\kappa\, \partial T / \partial z`` through the boundary face. For a value boundary condition on `temperature` (e.g. [`PrescribedSurfaceTemperature`](@ref)), they are skipped ([`compute_explicit_boundary_flux`](@ref)), since the implicit operator carries the flux through that face (see below). The heat of the water leaving the column through the boundary faces (e.g. by gravity drainage) is part of the implicit operator, at the temperature of the boundary cell at ``t^{n+1}``, so that an explicit drainage flux that overdraws the water of the boundary cell cannot remove more heat than the cell holds.
 
 For the energy equation with advection (see [Advection of heat by soil water flow](@ref)),
 ```math
@@ -107,9 +107,15 @@ Once the temperature has been solved for, the internal energy is updated *conser
 ```math
 U^{n+1} = U^+ + \Delta t\, \frac{\partial}{\partial z}\left[\kappa \frac{\partial T^{n+1}}{\partial z}\right] - \Delta t\, \frac{\partial}{\partial z}\left(C_\text{w}\, T^{n+1} j_\text{w}\right)\,,
 ```
-rather than from the linearization. The temperature and liquid water fraction are then diagnosed from the closure, after every iteration including the last, so that they are consistent with ``U^{n+1}`` when the implicit step returns. Since the interior fluxes cancel pairwise between adjacent cells, the change in the column-integrated energy over a step equals ``\Delta t`` times the net boundary flux contained in ``G_\text{exp}``, independent of the number of iterations and the regularization.
+rather than from the linearization. The temperature and liquid water fraction are then diagnosed from the closure, after every iteration including the last, so that they are consistent with ``U^{n+1}`` when the implicit step returns. Since the interior fluxes cancel pairwise between adjacent cells, the change in the column-integrated energy over a step equals ``\Delta t`` times the net boundary flux contained in ``G_\text{exp}`` plus the realized implicit boundary fluxes (see below), independent of the number of iterations and the regularization.
 
-The lagged apparent heat capacity and face conductivity are given by [`compute_implicit_capacity!`](@ref) and [`compute_implicit_conductivity!`](@ref), and, with water flow, the advective face velocity ``C_\text{w} j_\text{w}`` by [`compute_implicit_advective_velocity!`](@ref). The implicit step is supported for the `FreeWater` freeze curve, flux boundary conditions on `internal_energy`, and gradient boundary conditions on `temperature`; value boundary conditions on `temperature` are not yet supported.
+A value boundary condition ``T = T_\text{bc}`` on `temperature` at a boundary face is integrated implicitly through the boundary row of the system (see [Tridiagonal operator](@ref)). It prescribes the flux
+```math
+F_\text{imp} = \lambda_b \left(T_b^{n+1} - T_\text{bc}\right)\,, \qquad \lambda_b = \frac{2 \kappa_b}{\Delta z_b}\,,
+```
+out of the column, with the temperature ``T_b`` and thickness ``\Delta z_b`` of the boundary cell, the thermal conductivity ``\kappa_b`` of the boundary cell at the current iterate, and the prescribed temperature ``T_\text{bc}`` at ``t^n``. This is the flux of the halo formula of the explicit scheme, which also uses the conductivity of the boundary cell at the boundary faces ([`compute_face_thermal_conductivity`](@ref)), since the composition of the halo cell is not defined. Its coefficient and value are filled by [`compute_implicit_heat_boundary_coefficients_xy!`](@ref) in [`linearize!`](@ref); the conservative update includes the realized flux, so energy is conserved with value conditions as well. An Oceananigans IMEX flux condition `IMEXFluxBoundaryCondition(F_e, λ)` on `internal_energy`, a flux ``F_e + \lambda T_b`` linearized in the boundary-cell temperature, is handled by the same boundary rows, with ``F_e`` in ``G_\text{exp}``.
+
+The lagged apparent heat capacity and face conductivity are given by [`compute_implicit_capacity!`](@ref) and [`compute_implicit_conductivity!`](@ref), and, with water flow, the advective face velocity ``C_\text{w} j_\text{w}`` by [`compute_implicit_advective_velocity!`](@ref). The implicit step is supported for the `FreeWater` freeze curve, flux and IMEX flux boundary conditions on `internal_energy`, and gradient and value boundary conditions on `temperature`; mixed (Robin) boundary conditions on `temperature` are not supported.
 
 The implicit operator of `internal_energy` is a [`TridiagonalOperator`](@ref) in temperature, with a face velocity for the advection if the water flows, returned by [`implicit_operator`](@ref) (which also validates the configuration), and each iteration of the implicit solver calls the process hooks of `SoilThermodynamics` below. The linear system is solved for the `temperature`, the variable of the [`SoilEnergyTemperatureClosure`](@ref) (see its [`varname`](@ref) method below). If `saturation_water_ice` is integrated implicitly as well, the Richards step is solved first, so that the heat step is evaluated at the saturation ``\xi^{n+1}`` at the end of the step and advects heat with the water flux of the step (see [Coupling of water and energy](@ref imex-water-energy-coupling)); [`linearize!`](@ref) therefore re-evaluates the energy closure at the current saturation before the coefficients.
 
@@ -207,6 +213,7 @@ compute_boundary_advected_heat!
 ```@docs; canonical = false
 compute_energy_tendency
 compute_boundary_energy_tendency
+compute_explicit_boundary_flux
 compute_advective_energy_tendency
 advective_heat_flux
 compute_advective_water_flux
@@ -221,6 +228,7 @@ compute_energy_tendencies!
 
 ```@docs; canonical = false
 compute_thermal_conductivity
+compute_face_thermal_conductivity
 ```
 
 The following kernel functions implement the implicit heat conduction and advection step (see [Implicit vertical heat conduction](@ref)):
@@ -230,6 +238,8 @@ compute_implicit_conductivity!
 compute_implicit_capacity!
 compute_implicit_advective_velocity!
 compute_implicit_heat_coefficients!
+compute_implicit_heat_boundary_coefficients!
+compute_implicit_heat_boundary_coefficients_xy!
 compute_implicit_energy_rhs
 compute_implicit_energy_update
 compute_implicit_diffusion_tendency

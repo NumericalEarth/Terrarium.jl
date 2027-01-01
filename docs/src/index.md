@@ -61,8 +61,7 @@ arch = CPU()
 grid = ColumnGrid(arch, Float32, ExponentialSpacing(N=10), num_columns)
 # Soil with immobile water, so that only heat is transported
 soil = SoilEnergyWaterCarbon(Float32; hydrology = SoilHydrology(Float32, NoFlow()))
-# Prescribed surface temperatures currently require explicit time stepping
-model = SoilModel(grid; soil, timestepper = ForwardEuler(Float32))
+model = SoilModel(grid; soil)
 # Prescribe a constant surface temperature of 1°C
 bcs = PrescribedSurfaceTemperature(:T_ub, 1.0)
 integrator = initialize(model, boundary_conditions = bcs)
@@ -85,7 +84,7 @@ rings = FullGaussianGrid(8) # Gaussian grid with 16 latitudinal rings, 8 per hem
 arch = CUDA.functional() ? GPU() : CPU() # run on the GPU (if available)
 grid = ColumnRingGrid(arch, Float32, ExponentialSpacing(N=10), rings) # create grid
 soil = SoilEnergyWaterCarbon(Float32; hydrology = SoilHydrology(Float32, NoFlow()))
-model = SoilModel(grid; soil, timestepper = ForwardEuler(Float32))
+model = SoilModel(grid; soil)
 # Prescribe a constant surface temperature of 1°C
 bcs = PrescribedSurfaceTemperature(:T_ub, 1.0)
 integrator = initialize(model, boundary_conditions = bcs)

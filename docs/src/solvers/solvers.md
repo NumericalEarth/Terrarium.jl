@@ -110,7 +110,7 @@ b_k = C_k - a_k - c_k\,,
 ```
 with ``d_k = C_k T_k^n`` for this equation.
 Each row couples a cell only to its two neighbors, so the system of a column is tridiagonal.
-There is no flux through the column boundaries in the operator, i.e. ``a_1 = 0`` at the bottom and ``c_{N_z} = 0`` at the top; boundary fluxes are treated explicitly and enter through ``d_k``.
+There is no diffusive flux between a boundary cell and a halo cell in the operator, i.e. ``a_1 = 0`` at the bottom and ``c_{N_z} = 0`` at the top; boundary fluxes are treated explicitly and enter through ``d_k``, except for the affine boundary fluxes described below.
 In the implicit steps of Terrarium, ``C`` and ``\kappa`` are lagged coefficients and ``d_k`` is the right-hand side assembled by [`linearize!`](@ref), e.g. ``C_\text{app} T^m - U^m + U^+`` for the heat step (see [Implicit vertical heat conduction](@ref)).
 Since ``C_k > 0`` and ``\kappa \geq 0``, the off-diagonal coefficients ``a_k`` and ``c_k`` are nonpositive, and the main diagonal ``b_k`` is positive and dominates each row (the row sum is ``C_k``).
 A matrix with these two properties is an [M-matrix](https://en.wikipedia.org/wiki/M-matrix): it is invertible and its inverse has no negative entries.
@@ -131,6 +131,32 @@ Through the boundary faces, the outflow, whose upwind value is that of the bound
 Without advection, `face_velocity` is `nothing` and the advective terms vanish by dispatch.
 
 An operator may in addition treat a linear term ``L_k T_k`` implicitly (e.g. a linear sink or a linearized boundary flux), which adds ``-\Delta t\, L_k`` to the main diagonal. Its coefficient is given by [`compute_implicit_linear_coefficient`](@ref), which an operator specializes via the trailing arguments it passes to [`solve!`](@ref); by default it is zero.
+
+#### Implicit boundary fluxes
+
+The `TridiagonalOperator` uses this linear term for boundary fluxes that are affine in the boundary-cell value of the unknown.
+With `TridiagonalOperator(grid; boundary = true)`, the operator holds an [`ImplicitBoundaryFlux`](@ref) in its `boundary` field, with a coefficient ``\lambda \geq 0`` and a reference value ``T_\text{bc}`` at each boundary face, and [`solve!`](@ref) passes it on to [`compute_implicit_linear_coefficient`](@ref).
+The implicit part of the flux *out of* the column through the face of the boundary cell ``b`` (``b = N_z`` at the top, ``b = 1`` at the bottom) is
+```math
+F_\text{imp} = \lambda \left(T_b^{n+1} - T_\text{bc}\right)\,.
+```
+Its divergence enters the boundary rows of the system as
+```math
+b_{N_z} \mathrel{+}= \frac{\Delta t\, \lambda_\text{top}}{\Delta z_{N_z}}\,, \qquad
+d_{N_z} \mathrel{+}= \frac{\Delta t\, \lambda_\text{top}\, T_\text{bc,top}}{\Delta z_{N_z}}\,, \qquad
+b_1 \mathrel{+}= \frac{\Delta t\, \lambda_\text{bottom}}{\Delta z_1}\,, \qquad
+d_1 \mathrel{+}= \frac{\Delta t\, \lambda_\text{bottom}\, T_\text{bc,bottom}}{\Delta z_1}\,,
+```
+i.e. ``L_{N_z} = -\lambda_\text{top} / \Delta z_{N_z}`` and ``L_1 = -\lambda_\text{bottom} / \Delta z_1`` ([`compute_implicit_linear_coefficient`](@ref)), with the inhomogeneity added to the right-hand side by the process ([`compute_implicit_linear_rhs`](@ref)).
+Since ``\lambda \geq 0``, the boundary rows only gain diagonal dominance, and the system remains an M-matrix.
+The conservative update adds the same flux, ``-\lambda (T_b - T_\text{bc}) / \Delta z_b`` in the boundary cell ([`compute_implicit_linear_tendency`](@ref)), so the column-integrated quantity changes by ``\Delta t`` times the realized flux ([`compute_implicit_boundary_flux`](@ref)).
+
+Two kinds of boundary conditions give such a flux, and the processes fill the coefficients and values from them in [`linearize!`](@ref) ([`compute_implicit_boundary_coefficient!`](@ref)):
+
+- A value (Dirichlet) condition ``T = T_\text{bc}`` on the closure variable at the face, whose halo formula ``T_\text{halo} = 2 T_\text{bc} - T_b`` gives the flux ``\kappa_b (T_b - T_\text{bc}) / (\Delta z_b / 2)``: ``\lambda = 2 \kappa_b / \Delta z_b`` is the conductance between the center of the boundary cell and the face, with the conductivity ``\kappa_b`` of the boundary cell at the current iterate, and ``T_\text{bc}`` is the prescribed value at ``t^n``.
+- An Oceananigans IMEX flux condition `IMEXFluxBoundaryCondition(F_e, λ)` on the prognostic variable, a linearized flux ``F = F_e + \lambda T_b`` (positive upward): ``F_e`` enters the explicit stage like any flux condition, and ``\lambda`` (negated at the bottom, where a positive upward flux enters the column, and clamped to be nonnegative) is the coefficient of the implicit part, with ``T_\text{bc} = 0``.
+
+The process `implicit_operator` methods validate the boundary conditions on the host ([`implicit_boundary_flux_required`](@ref)) and allocate the `ImplicitBoundaryFlux` only if a face needs it, so that an operator without implicit boundary fluxes carries `boundary = nothing` and all boundary terms vanish by dispatch.
 
 [`DiagonalOperator`](@ref) is the operator of implicit terms without spatial coupling, such as the meltwater drainage of a single-layer snowpack: its system is diagonal, so [`solve!`](@ref) is a pointwise division by the lagged `diagonal`.
 
@@ -153,6 +179,13 @@ compute_implicit_linear_coefficient
 compute_implicit_diffusion_tendency
 compute_implicit_advective_flux
 compute_implicit_advection_tendency
+ImplicitBoundaryFlux
+compute_implicit_linear_rhs
+compute_implicit_linear_tendency
+compute_implicit_boundary_flux
+compute_implicit_boundary_coefficient!
+compute_implicit_boundary_terms
+implicit_boundary_flux_required
 ```
 
 Process-specific regularization of the lagged coefficients is a property of the process rather than of the solver or the operator; for example, the regularized `FreeWater` apparent heat capacity of [`compute_implicit_capacity!`](@ref).

@@ -26,7 +26,7 @@ integrator = initialize(model)
 SoilModel
 ```
 
-The default timestepper of `SoilModel` depends on the soil hydrology. With Richards-equation water flow (the default), it is `IMEX(ForwardEuler(NF; Δt = 3600), BackwardEuler(NF))`, which treats soil heat conduction and water flow implicitly with a 1-hour time step. Without water flow ([`NoFlow`](@ref)), it is `ForwardEuler(NF)`. Value boundary conditions such as [`PrescribedSurfaceTemperature`](@ref) require an explicit timestepper, e.g. `SoilModel(grid; soil, timestepper = ForwardEuler(NF))`. See [Time stepping](@ref) for details.
+The default timestepper of `SoilModel` depends on the soil hydrology. With Richards-equation water flow (the default), it is `IMEX(ForwardEuler(NF; Δt = 3600), BackwardEuler(NF))`, which treats soil heat conduction and water flow implicitly with a 1-hour time step. Without water flow ([`NoFlow`](@ref)), it is `ForwardEuler(NF)`. Value boundary conditions such as [`PrescribedSurfaceTemperature`](@ref) are supported by both; under `IMEX`, they are integrated implicitly. See [Time stepping](@ref) for details.
 
 ```@example soilmodel
 variables(model)

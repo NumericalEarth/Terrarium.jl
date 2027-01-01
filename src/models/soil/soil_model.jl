@@ -69,8 +69,7 @@ end
 # Time stepping
 
 # The default timestepper follows the default class of the soil water flow: IMEX (implicit heat conduction and
-# Richards flow, Δt = 1 h) if it is implicit, and ForwardEuler otherwise (e.g. `NoFlow`), which also supports
-# value boundary conditions.
+# Richards flow, Δt = 1 h) if it is implicit, and ForwardEuler otherwise (e.g. `NoFlow`).
 default_timestepper(::Type{<:SoilModel}, soil::AbstractSoil{NF}) where {NF} =
     default_timestepper(SoilModel, NF, default_timestepping(get_hydrology(soil)))
 default_timestepper(::Type{<:SoilModel}, ::Type{NF}, ::Explicit) where {NF} = ForwardEuler(NF)

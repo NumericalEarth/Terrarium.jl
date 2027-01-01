@@ -142,13 +142,15 @@ of `evtr` (if given) and the user-defined `vwc_forcing` as source terms. `timest
 [`timestepping(state, ::Val)`](@ref timestepping)). Under [`Explicit`](@ref) the full divergence of the
 Darcy flux is added. Under [`Implicit`](@ref) the fluxes through the interior faces are omitted
 (integrated by the implicit sub-stepper, see [`BackwardEuler`](@ref)), leaving the fluxes through the two
-boundary faces (see [`compute_boundary_darcy_flux_divergence`](@ref)). The flux boundary conditions on
+boundary faces (see [`compute_boundary_darcy_flux_divergence`](@ref)), except for a face with a value
+condition on `pressure_head`, whose flux the implicit operator carries. The flux boundary conditions on
 `saturation_water_ice` (e.g. [`InfiltrationFlux`](@ref)) from `compute_boundary_conditions!` and the
 source terms are part of the tendency in both cases.
 
 The Darcy fluxes at `tⁿ` through all faces are stored in `water_flux` ([`compute_water_flux`](@ref)),
 with which the soil energy advects heat. Under [`Implicit`](@ref) time stepping, the implicit step
-overwrites the interior fluxes with those of its conservative update (see [`implicit_update!`](@ref)).
+overwrites the interior fluxes, and the fluxes through boundary faces with a value condition on
+`pressure_head`, with those of its conservative update (see [`implicit_update!`](@ref)).
 """
 function compute_tendencies!(
         state, grid,
@@ -163,9 +165,10 @@ function compute_tendencies!(
     tendencies = tendency_fields(state, hydrology)
     fields = get_fields(state, hydrology, strat, bgc, evtr)
     clock = state.clock
+    pressure_head_bcs = boundary_conditions_bottom_top(state.pressure_head)
     launch!(
         grid, XYZ, compute_tendencies_kernel!,
-        tendencies, clock, fields, hydrology, strat, bgc, constants, evtr, timestepping
+        tendencies, clock, fields, hydrology, strat, bgc, constants, evtr, timestepping, pressure_head_bcs
     )
     # Darcy fluxes at tⁿ through all faces (pressure head halos are filled)
     launch!(grid, XYZ, compute_water_flux_kernel!, state.water_flux, state.pressure_head, state.hydraulic_conductivity)
@@ -183,19 +186,22 @@ is thus not the same as the saturation tendency. Like the energy tendency, it is
 integrated part of the tendency, and `timestepping` is the class of `saturation_water_ice`: under
 [`Explicit`](@ref) (the default) the full divergence of the Darcy flux is included; under
 [`Implicit`](@ref) only the boundary-face fluxes are ([`compute_boundary_darcy_flux_divergence`](@ref)),
-the interior ones being integrated by the implicit sub-stepper.
+the interior ones being integrated by the implicit sub-stepper. `pressure_head_bcs` is the `NamedTuple`
+`(bottom, top)` of the boundary conditions on `pressure_head`, which is required under
+[`Implicit`](@ref) (faces with a value condition are skipped) and not used under [`Explicit`](@ref).
 """
 @propagate_inbounds function compute_volumetric_water_content_tendency(
         i, j, k, grid, clock, fields,
         hydrology::SoilHydrology{NF, <:RichardsEq},
         constants::PhysicalConstants,
         evapotranspiration::Optional{AbstractEvapotranspiration},
-        timestepping::Timestepping = Explicit()
+        timestepping::Timestepping = Explicit(),
+        pressure_head_bcs::Optional{NamedTuple} = nothing
     ) where {NF}
     # Compute divergence of water fluxes
     # ∂θ∂t = ∇⋅K(θ)∇Ψ + S, where Ψ = ψₘ + ψₕ + ψz, and S is a forcing term for sources and sinks such as ET losses
     ∂θ∂t = (
-        - compute_darcy_flux_divergence(i, j, k, grid, fields, timestepping)                     # Darcy flux
+        - compute_darcy_flux_divergence(i, j, k, grid, fields, timestepping, pressure_head_bcs)  # Darcy flux
             + forcing(i, j, k, grid, clock, fields, evapotranspiration, hydrology, constants)  # ET source/sink
             + forcing(i, j, k, grid, clock, fields, hydrology.vwc_forcing, hydrology)          # generic user-defined forcing
     )
@@ -206,16 +212,18 @@ end
     $SIGNATURES
 
 Divergence `∂j_w/∂z` (1/s) of the [`darcy_flux`](@ref) `j_w` at cell `i, j, k`: over all faces under
-[`Explicit`](@ref) time stepping, and over the boundary faces of the column only (see
-[`compute_boundary_darcy_flux_divergence`](@ref)) under [`Implicit`](@ref).
+[`Explicit`](@ref) time stepping (from the halo for any boundary condition; `pressure_head_bcs` is not
+used), and over the boundary faces of the column only (see
+[`compute_boundary_darcy_flux_divergence`](@ref)) under [`Implicit`](@ref), where the `NamedTuple`
+`pressure_head_bcs` of the `(bottom, top)` boundary conditions on `pressure_head` is required.
 """
-@propagate_inbounds function compute_darcy_flux_divergence(i, j, k, grid, fields, ::Explicit)
+@propagate_inbounds function compute_darcy_flux_divergence(i, j, k, grid, fields, ::Explicit, pressure_head_bcs = nothing)
     ground_grid = ground_domain(grid)
     return ∂zᵃᵃᶜ(i, j, k, ground_grid, darcy_flux, fields.pressure_head, fields.hydraulic_conductivity)
 end
 
-@propagate_inbounds compute_darcy_flux_divergence(i, j, k, grid, fields, ::Implicit) =
-    compute_boundary_darcy_flux_divergence(i, j, k, grid, fields)
+@propagate_inbounds compute_darcy_flux_divergence(i, j, k, grid, fields, ::Implicit, pressure_head_bcs::NamedTuple) =
+    compute_boundary_darcy_flux_divergence(i, j, k, grid, fields, pressure_head_bcs)
 
 """
     $SIGNATURES
@@ -226,23 +234,26 @@ of cell `k = 1`, top face of cell `k = Nz`), omitting all interior faces:
     (δ_{k,Nz} j_{w,k+½} - δ_{k,1} j_{w,k-½}) / Δz_k,
 
 with `j_w` the [`darcy_flux`](@ref). This is the explicit part when the interior fluxes are integrated
-implicitly (see [`BackwardEuler`](@ref)). The boundary fluxes are computed from the `pressure_head` halo: they
-vanish for the default (no-flux) conditions and carry the prescribed flux for a gradient condition on
-`pressure_head`. Flux boundary conditions on `saturation_water_ice` (e.g. [`InfiltrationFlux`](@ref))
-are added separately by `compute_boundary_conditions!`.
+implicitly (see [`BackwardEuler`](@ref)). The boundary fluxes are computed from the `pressure_head` halo
+by [`compute_explicit_boundary_flux`](@ref), given the `(bottom, top)` boundary conditions
+`pressure_head_bcs` on `pressure_head`: they vanish for the default (no-flux) conditions, carry the
+prescribed flux for a gradient condition, and vanish for a value condition, whose flux is carried by the
+implicit operator (see [`ImplicitBoundaryFlux`](@ref)). Flux boundary conditions on
+`saturation_water_ice` (e.g. [`InfiltrationFlux`](@ref)) are added separately by
+`compute_boundary_conditions!`.
 """
-@propagate_inbounds function compute_boundary_darcy_flux_divergence(i, j, k, grid, fields)
+@propagate_inbounds function compute_boundary_darcy_flux_divergence(i, j, k, grid, fields, pressure_head_bcs::NamedTuple)
     ground_grid = ground_domain(grid)
     Nz = size(ground_grid, 3)
     ψ = fields.pressure_head
     K = fields.hydraulic_conductivity
-    # Darcy fluxes through the lower (k) and upper (k + 1) faces of cell k
-    q_lower = darcy_flux(i, j, k, ground_grid, ψ, K)
-    q_upper = darcy_flux(i, j, k + 1, ground_grid, ψ, K)
-    # keep only the boundary faces
-    q_bottom = ifelse(k == 1, q_lower, zero(q_lower))
-    q_top = ifelse(k == Nz, q_upper, zero(q_upper))
-    return (q_top - q_bottom) / Δzᵃᵃᶜ(i, j, k, ground_grid)
+    # Darcy fluxes through the bottom (1) and top (Nz + 1) faces of the column
+    q_bottom = compute_explicit_boundary_flux(i, j, 1, ground_grid, pressure_head_bcs.bottom, darcy_flux, ψ, K)
+    q_top = compute_explicit_boundary_flux(i, j, Nz + 1, ground_grid, pressure_head_bcs.top, darcy_flux, ψ, K)
+    # keep only the boundary faces of cell k
+    q_bottom_k = ifelse(k == 1, q_bottom, zero(q_bottom))
+    q_top_k = ifelse(k == Nz, q_top, zero(q_top))
+    return (q_top_k - q_bottom_k) / Δzᵃᵃᶜ(i, j, k, ground_grid)
 end
 
 """
@@ -516,8 +527,9 @@ end
         bgc::AbstractSoilBiogeochemistry,
         constants::PhysicalConstants,
         evtr::Optional{AbstractEvapotranspiration},
-        timestepping::Timestepping
+        timestepping::Timestepping,
+        pressure_head_bcs::NamedTuple
     ) where {NF}
     i, j, k = @index(Global, NTuple)
-    compute_saturation_tendency!(tend.saturation_water_ice, i, j, k, grid, clock, fields, hydrology, strat, bgc, constants, evtr, timestepping)
+    compute_saturation_tendency!(tend.saturation_water_ice, i, j, k, grid, clock, fields, hydrology, strat, bgc, constants, evtr, timestepping, pressure_head_bcs)
 end

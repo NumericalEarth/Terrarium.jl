@@ -267,11 +267,11 @@ function water_outflow_timescale(
     fill_halo_regions!(state.pressure_head, state)
     infiltration_field = hasproperty(state, :infiltration) ? (; infiltration = state.infiltration) : (;)
     fields = merge(get_fields(state, hydrology, strat, bgc, evtr), infiltration_field)
-    bcs = state.saturation_water_ice.boundary_conditions
-    saturation_bcs = (bottom = bcs.bottom, top = bcs.top)
+    saturation_bcs = boundary_conditions_bottom_top(state.saturation_water_ice)
+    pressure_head_bcs = boundary_conditions_bottom_top(state.pressure_head)
     ground_grid = ground_domain(grid)
     τ = KernelFunctionOperation{Center, Center, Center}(
-        compute_water_outflow_timescale, ground_grid, state.clock, fields, hydrology, strat, bgc, constants, evtr, timestepping, saturation_bcs
+        compute_water_outflow_timescale, ground_grid, state.clock, fields, hydrology, strat, bgc, constants, evtr, timestepping, saturation_bcs, pressure_head_bcs
     )
     return minimum(τ)
 end
@@ -284,7 +284,9 @@ Kernel function returning the explicit water outflow timescale ``τ = φ (s - s_
 ``q_out = -Δz G_θ`` (m/s) where the explicit volumetric water content tendency ``G_θ``
 ([`compute_volumetric_water_content_tendency`](@ref) plus the flux boundary conditions `saturation_bcs`
 on `saturation_water_ice`, see [`compute_saturation_boundary_flux`](@ref)) is negative. Cells without net
-explicit outflow return `Inf`.
+explicit outflow return `Inf`. The boundary conditions on `pressure_head`, `pressure_head_bcs`, select
+the explicit boundary Darcy fluxes as in `compute_tendencies!`, so that under [`Implicit`](@ref) the flux
+through a face with a value condition, which the implicit operator carries, is ignored.
 """
 @inline @propagate_inbounds function compute_water_outflow_timescale(
         i, j, k, grid, clock, fields,
@@ -294,14 +296,15 @@ explicit outflow return `Inf`.
         constants::PhysicalConstants,
         evtr::Optional{AbstractEvapotranspiration},
         timestepping::Timestepping,
-        saturation_bcs::NamedTuple
+        saturation_bcs::NamedTuple,
+        pressure_head_bcs::NamedTuple
     ) where {NF}
     ground_grid = ground_domain(grid)
     Nz = size(ground_grid, 3)
     Δz = Δzᵃᵃᶜ(i, j, k, ground_grid)
     por = porosity(i, j, k, grid, fields, strat, bgc)
     # explicit Darcy flux divergence, evapotranspiration, and forcing
-    ∂θ∂t = compute_volumetric_water_content_tendency(i, j, k, grid, clock, fields, hydrology, constants, evtr, timestepping)
+    ∂θ∂t = compute_volumetric_water_content_tendency(i, j, k, grid, clock, fields, hydrology, constants, evtr, timestepping, pressure_head_bcs)
     # flux boundary conditions on the saturation (positive upward)
     F_bottom = compute_saturation_boundary_flux(saturation_bcs.bottom, i, j, ground_grid, clock, fields)
     F_top = compute_saturation_boundary_flux(saturation_bcs.top, i, j, ground_grid, clock, fields)

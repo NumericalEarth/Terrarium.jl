@@ -139,9 +139,9 @@ default_timestepping
 ```
 
 - Under `Explicit()`, the tendency contains the full divergence of the [`darcy_flux`](@ref), the evapotranspiration sink, the user-defined forcing, and the flux boundary conditions on `saturation_water_ice` (e.g. [`InfiltrationFlux`](@ref)).
-- Under `Implicit()`, the Darcy fluxes through the *interior* cell faces are omitted, since they are integrated by the implicit sub-stepper. Only the Darcy fluxes through the two boundary faces of the column remain, via [`compute_boundary_darcy_flux_divergence`](@ref). These vanish for the default (no-flux) conditions on `pressure_head` and carry the prescribed flux for a gradient condition on `pressure_head` (e.g. [`FreeDrainage`](@ref)).
+- Under `Implicit()`, the Darcy fluxes through the *interior* cell faces are omitted, since they are integrated by the implicit sub-stepper. Only the Darcy fluxes through the two boundary faces of the column remain, via [`compute_boundary_darcy_flux_divergence`](@ref). These vanish for the default (no-flux) conditions on `pressure_head` and carry the prescribed flux for a gradient condition on `pressure_head` (e.g. [`FreeDrainage`](@ref)). The flux through a face with a value condition on `pressure_head` is skipped ([`compute_explicit_boundary_flux`](@ref)), since the implicit operator carries it (see below).
 
-In both cases, the Darcy fluxes at ``t^n`` through all cell faces are stored in the `water_flux` auxiliary variable (m/s, positive upward, on cell faces; see [`compute_water_flux`](@ref)). Under `Implicit()`, the implicit step overwrites the fluxes through the interior faces with those of its conservative update ([`compute_implicit_water_flux`](@ref)). After a step, `water_flux` therefore holds the flux that moved the water, with which the soil energy advects heat (see [Soil energy balance](@ref)).
+In both cases, the Darcy fluxes at ``t^n`` through all cell faces are stored in the `water_flux` auxiliary variable (m/s, positive upward, on cell faces; see [`compute_water_flux`](@ref)). Under `Implicit()`, the implicit step overwrites the fluxes through the interior faces, and through boundary faces with a value condition on `pressure_head`, with those of its conservative update ([`compute_implicit_water_flux`](@ref)). After a step, `water_flux` therefore holds the flux that moved the water, with which the soil energy advects heat (see [Soil energy balance](@ref)).
 
 The hydrology closure redistributes over- and undersaturation with [`adjust_saturation_profile!`](@ref). It moves the sensible heat ``C_\text{w} T`` of the water it shifts between cells in the `internal_energy`, at the temperature of the cell that the water leaves, and removes that of the excess water it discards (standalone [`SoilModel`](@ref)) or routes to the `surface_excess_water` pool ([`LandModel`](@ref)), which stores no heat. The energy closure, which runs after the hydrology closure, then recomputes the temperature from the adjusted energy.
 
@@ -149,7 +149,7 @@ The implicit step solves the mixed form of the Richards equation (see [Richardso
 ```math
 \phi\, \frac{\xi^{n+1} - \xi^n}{\Delta t} = \frac{\partial}{\partial z}\left[K \frac{\partial \Psi^{n+1}}{\partial z}\right] + \phi\, G_\text{exp}\,,
 ```
-where ``G_\text{exp}`` (1/s) is the explicit tendency of the saturation ``\xi``; it is multiplied by ``\phi`` because the equation is written for the volumetric water content ``\theta = \phi \xi``, the quantity whose flux divergence is the right-hand side. ``G_\text{exp}`` contains the flux boundary conditions on the saturation (e.g. [`InfiltrationFlux`](@ref)), the Darcy fluxes through boundary faces implied by gradient conditions on the pressure head, evapotranspiration, and the user-defined forcing. The elevation head and the hydrostatic head below the water table are held fixed within the step, so that ``\partial\theta/\partial\Psi = C``, the specific moisture capacity. Linearizing the water content about the latest iterate ``m``, ``\phi \xi^{m+1} \approx \phi \xi^m + C^m (\Psi^{m+1} - \Psi^m)``, with the hydraulic conductivity ``K^m`` of the Darcy flux lagged at the same iterate, gives the tridiagonal system
+where ``G_\text{exp}`` (1/s) is the explicit tendency of the saturation ``\xi``; it is multiplied by ``\phi`` because the equation is written for the volumetric water content ``\theta = \phi \xi``, the quantity whose flux divergence is the right-hand side. ``G_\text{exp}`` contains the flux boundary conditions on the saturation (e.g. [`InfiltrationFlux`](@ref)), the Darcy fluxes through boundary faces implied by gradient conditions on the pressure head, evapotranspiration, and the user-defined forcing (value conditions on the pressure head are implicit, see below). The elevation head and the hydrostatic head below the water table are held fixed within the step, so that ``\partial\theta/\partial\Psi = C``, the specific moisture capacity. Linearizing the water content about the latest iterate ``m``, ``\phi \xi^{m+1} \approx \phi \xi^m + C^m (\Psi^{m+1} - \Psi^m)``, with the hydraulic conductivity ``K^m`` of the Darcy flux lagged at the same iterate, gives the tridiagonal system
 ```math
 C^m\, \Psi^{m+1} - \Delta t\, \frac{\partial}{\partial z}\left[K^m \frac{\partial \Psi^{m+1}}{\partial z}\right] = C^m\, \Psi^m - \phi\,(\xi^m - \xi^+)\,, \qquad \xi^+ = \xi^n + \Delta t\, G_\text{exp}\,,
 ```
@@ -161,7 +161,11 @@ and the hydrology closure is applied after every iteration: it redistributes ove
 
 In saturated cells ``C = 0``, and the diagonal of the system is carried by the conductivity terms ``\Delta t K / \Delta z^2``. Where the conductivity vanishes as well (frozen saturated cells), the system would be singular, so ``C`` is bounded from below by the small `minimum_moisture_capacity` (1/m, default ``10^{-5}``) of the hydraulic properties (see [`ConstantSoilHydraulics`](@ref)), which acts like a small specific storage within the iteration but does not affect mass conservation. [CeliaEtAl1990](@cite) recommend at least two iterations, which is the default of [`Picard`](@ref).
 
-Flux boundary conditions on `saturation_water_ice` and gradient boundary conditions on `pressure_head` are supported; value boundary conditions on `pressure_head` are not yet supported.
+Flux boundary conditions on `saturation_water_ice` and gradient and value boundary conditions on `pressure_head` are supported; mixed (Robin) boundary conditions on `pressure_head` are not. A value condition on `pressure_head` prescribes the *total* hydraulic head ``\Psi_\text{bc}`` at the boundary face, i.e. the sum of the matric, hydrostatic, and elevation heads, as does the `pressure_head` field itself. The intended uses are a ponded surface, ``\Psi_\text{bc} = 0`` at the top face (the elevation head is zero at the soil surface), and a water table at the elevation ``z_\text{wt}`` (negative below the surface) at or below the bottom face, ``\Psi_\text{bc} = z_\text{wt}``. The condition is integrated implicitly through the boundary row of the system (see [Tridiagonal operator](@ref)), with the Darcy flux
+```math
+j_\text{w} = \lambda_b \left(\Psi_b^{m+1} - \Psi_\text{bc}\right)\,, \qquad \lambda_b = \frac{2 K_b}{\Delta z_b}\,,
+```
+out of the column, where ``K_b`` is the hydraulic conductivity of the boundary cell at the current iterate (which is also the `hydraulic_conductivity` at the boundary face, see [`compute_face_hydraulic_conductivity`](@ref), so the explicit and implicit value fluxes agree) and ``\Delta z_b`` its thickness ([`compute_implicit_water_flow_boundary_coefficients_xy!`](@ref)). The prescribed head is evaluated at ``t^n``. The saturation update includes the realized flux, so water is conserved, and the realized flux is recorded in `water_flux` at that face, so that the heat step advects heat with the flux that moved the water (the heat of water *entering* through the face is still added explicitly with the Darcy flux at ``t^n``; see [Limitations](@ref imex-limitations)).
 
 The terms that stay explicit can remove more water from a cell in one step than it holds, e.g. gravity drainage through the bottom face of a draining sandy column. [`water_outflow_timescale`](@ref) reports the time in which they would drain a cell to its residual saturation, which bounds the step of a `TimeStepWizard` through `cell_advection_timescale` (see [Adaptive time stepping with IMEX](@ref)). It evaluates the explicit terms selected by the resolved class of `saturation_water_ice`, so under `Explicit()` it includes the interior Darcy fluxes as well.
 
@@ -351,9 +355,12 @@ The following kernel functions implement the implicit Richards step (see [Implic
 compute_implicit_conductivity!(face_conductivity, i, j, k, grid, fields, hydrology::SoilHydrology{NF, <:RichardsEq}) where {NF}
 compute_implicit_capacity!(diagonal_coefficient, i, j, k, grid, fields, hydrology::SoilHydrology{NF, <:RichardsEq}, strat::AbstractStratigraphy, bgc::AbstractSoilBiogeochemistry) where {NF}
 compute_implicit_water_flow_coefficients!
+compute_implicit_water_flow_boundary_coefficients!
+compute_implicit_water_flow_boundary_coefficients_xy!
 compute_implicit_water_flow_rhs
 compute_implicit_saturation_update
 compute_implicit_water_flux
+compute_implicit_boundary_water_flux
 ```
 
 ## [References](@id "soilhydrology.refs")

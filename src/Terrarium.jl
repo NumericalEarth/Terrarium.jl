@@ -24,7 +24,7 @@ using Oceananigans.Forcings: Forcing, ContinuousForcing, DiscreteForcing
 using Oceananigans.Grids: AbstractGrid, RectilinearGrid, CallableDiscretization, ExponentialDiscretization,
     LatitudeLongitudeGrid, Periodic, Flat, Bounded, halo_size, isrectilinear, nodes, topology,
     xnodes, ynodes, znodes, λnodes, φnodes, znode, zspacings, ξnode, ηnode, rnode, ZDirection
-using Oceananigans.Operators: ∂zᵃᵃᶜ, ∂zᵃᵃᶠ, ℑzᵃᵃᶠ, Δzᵃᵃᶜ, Δzᵃᵃᶠ
+using Oceananigans.Operators: ∂zᵃᵃᶜ, ∂zᵃᵃᶠ, Δzᵃᵃᶜ, Δzᵃᵃᶠ
 using Oceananigans.OutputReaders: FieldTimeSeries
 using Oceananigans.Solvers: BatchedTridiagonalSolver
 using Oceananigans.Simulations: Simulation, run!, timestepper, TimeStepWizard, conjure_time_step_wizard!, Callback, add_callback!
@@ -36,7 +36,8 @@ using Oceananigans.Utils: launch!, IterationInterval, TimeInterval
 using Oceananigans.BoundaryConditions: BoundaryConditions, BoundaryCondition, DefaultBoundaryCondition, FieldBoundaryConditions,
     ValueBoundaryCondition, FluxBoundaryCondition, GradientBoundaryCondition, NoFluxBoundaryCondition,
     ContinuousBoundaryFunction, DiscreteBoundaryFunction,
-    AbstractBoundaryConditionClassification, Value, Flux, Gradient, # BC type classifications
+    AbstractBoundaryConditionClassification, Value, Flux, Gradient, Mixed, # BC type classifications
+    IEFBC, IMEXFlux, implicit_flux_coefficient, # implicit-explicit flux conditions
     fill_halo_regions!, regularize_field_boundary_conditions, getbc, compute_z_bcs!
 
 # Progress meter

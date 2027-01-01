@@ -21,7 +21,7 @@ NF = Float32
 grid = ColumnGrid(arch, NF, ExponentialSpacing())
 initializer = SoilInitializer(NF)
 soil = SoilEnergyWaterCarbon(NF; hydrology = SoilHydrology(NF, NoFlow()))
-model = SoilModel(grid; soil, timestepper = ForwardEuler(NF), initializer = initializer)
+model = SoilModel(grid; soil, initializer = initializer)
 # constant surface temperature of 1°C
 bcs = PrescribedSurfaceTemperature(:T_ub, NF(1.0))
 integrator = initialize(model, boundary_conditions = bcs)
@@ -105,7 +105,7 @@ hydrology = SoilHydrology(NF, vertical_flow = RichardsEq())
 # biogeochemistry parameters would otherwise have no influence on.
 biogeochem = ConstantSoilCarbonDensity(NF; ρ_soc = NF(10.0))
 soil = SoilEnergyWaterCarbon(NF; hydrology, strat, biogeochem)
-model = SoilModel(grid; timestepper = ForwardEuler(NF), initializer, soil)
+model = SoilModel(grid; initializer, soil)
 
 # We re-initialize a fresh integrator so the state starts at ``t = 0`` and set a constant surface temperature of 1°C
 bcs = PrescribedSurfaceTemperature(:T_ub, NF(1.0))

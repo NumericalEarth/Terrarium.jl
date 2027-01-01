@@ -150,9 +150,9 @@ end
 # the cost of the implicit soil heat and water solve from that of the surface and snow physics.
 #
 # Driven by a smooth, time-varying surface heat flux and no infiltration, so that the soil water only
-# redistributes from its initial profile (impermeable bottom). Value boundary conditions on temperature
-# are not supported by the implicit heat conduction operator, hence a flux rather than a prescribed
-# surface temperature as in :soil_heat.
+# redistributes from its initial profile (impermeable bottom). The surface is forced by a flux rather than
+# by a prescribed surface temperature as in :soil_heat, so that the two configurations exercise both kinds
+# of boundary condition of the implicit heat conduction operator.
 #
 # Δt = 3600 s, the `SoilModel` default under IMEX: the implicit soil solve is not bound by the explicit
 # diffusive limit, and the longer step it allows is part of what this configuration measures.
@@ -183,14 +183,14 @@ end
 # compile under Reactant. It is not part of the headline comparison — it exists so that an empty
 # Reactant column can be attributed to the land physics rather than to the benchmark harness, which
 # is also why it keeps the default sandy texture, with immobile soil water (`NoFlow`),
-# rather than the loam of the land configurations. It is integrated explicitly with `ForwardEuler`
-# (spelled out, as for the IMEX configurations), so that it also serves as the explicit reference
-# for the cost of the soil energy tendencies.
+# rather than the loam of the land configurations. It is integrated with the IMEX timestepper of the
+# other soil configurations (spelled out, since the default of a `NoFlow` soil is `ForwardEuler`), so the
+# soil heat conduction, including the prescribed surface temperature, is implicit.
 
 function build_model(::Val{:soil_heat}, arch, ::Type{NF}; nlat_half::Integer, nz::Integer, model_kwargs = (;)) where {NF}
     grid = benchmark_grid(arch, NF; nlat_half, nz)
     soil = SoilEnergyWaterCarbon(NF; hydrology = SoilHydrology(NF, NoFlow()))
-    kwargs = merge((timestepper = ForwardEuler(NF),), resolve_model_kwargs(model_kwargs, NF))
+    kwargs = merge((timestepper = imex_timestepper(NF),), resolve_model_kwargs(model_kwargs, NF))
     model = SoilModel(grid; soil, kwargs...)
 
     ## smooth surface forcing as a function of column index x and time t; the closure must capture
@@ -203,8 +203,8 @@ function build_model(::Val{:soil_heat}, arch, ::Type{NF}; nlat_half::Integer, nz
     T₀ = NF(2)
     lapse_rate = NF(0.05)
     initializers = (temperature = (x, z) -> T₀ * cos(NF(x)) - lapse_rate * z,)
-    ## Δt = 600 s: the explicit diffusive limit of the thinnest (5 cm) layer of this dry sandy soil;
-    ## the cell diffusion timescale is about 1150 s, and ForwardEuler goes unstable at Δt = 900 s
+    ## Δt = 600 s, the step of the earlier explicit runs (about half the cell diffusion timescale of the
+    ## thinnest, 5 cm, layer of this dry sandy soil), so that the results remain comparable
     return (; model, boundary_conditions, initializers, Δt = NF(600))
 end
 

@@ -89,7 +89,13 @@ function heat_conduction_linear_step_ub(ΔTₛ, α)
     return ΔT
 end
 
-@testset "Heat diffusion with periodic upper BC" begin
+# Periodic surface temperature, integrated explicitly and with implicit heat conduction (IMEX), where the
+# value condition enters the boundary row of the implicit operator and is evaluated at tⁿ (first order in Δt)
+@testset "Heat diffusion with periodic upper BC ($name, Δt = $Δt s)" for (name, timestepper, Δt, tolerance) in (
+        ("explicit", ForwardEuler(Float64), 60.0, 0.1),
+        ("IMEX", IMEX(ForwardEuler(Float64), BackwardEuler(Float64)), 60.0, 0.02),
+        ("IMEX", IMEX(ForwardEuler(Float64), BackwardEuler(Float64)), 600.0, 0.05),
+    )
     # parameters
     T₀ = 2.0
     A = 1.0
@@ -118,8 +124,7 @@ end
     energy = SoilThermodynamics(eltype(grid); thermal_properties)
     soil = SoilEnergyWaterCarbon(eltype(grid); energy, hydrology = SoilHydrology(eltype(grid), NoFlow()), strat, biogeochem)
     initializer = DefaultInitializer(eltype(grid))
-    # explicit, since value conditions on `temperature` are rejected under implicit heat conduction
-    model = SoilModel(grid; soil, initializer, timestepper = ForwardEuler(Float64))
+    model = SoilModel(grid; soil, initializer, timestepper)
     # periodic upper boundary temperature
     upperbc(z, t) = T₀ + A * sin(2π * t / P)
     bcs = PrescribedSurfaceTemperature(:Tsurf, upperbc)
@@ -129,8 +134,7 @@ end
     # TODO: Rewrite this part once we have a proper output handling system
     Ts_buf = [deepcopy(integrator.state.temperature)]
     ts = [0.0]
-    Δt = 60.0
-    # run for one hour, saving every time step
+    # run for two periods, saving every time step
     while current_time(integrator) < 2 * P
         timestep!(integrator, Δt)
         push!(Ts_buf, deepcopy(integrator.state.temperature))
@@ -141,11 +145,17 @@ end
     Ts = reduce(hcat, Ts_buf)[1, :, :]
     Ts_target = T_sol.(reshape(-z_centers, 1, :), reshape(ts, :, 1))
     relative_error = abs.((Ts .- Ts_target) ./ Ts_target)
-    @show maximum(relative_error)
-    @test maximum(relative_error) < 0.1
+    @info "Heat diffusion with periodic upper BC ($name, Δt = $Δt s)" maximum(relative_error)
+    @test maximum(relative_error) < tolerance
 end
 
-@testset "Step heat diffusion" begin
+# Step in the surface temperature, integrated explicitly and with implicit heat conduction (IMEX); backward
+# Euler resolves the first steps after the step change less accurately, hence the larger maximum error over
+# all time steps
+@testset "Step heat diffusion ($name)" for (name, timestepper, max_error_threshold) in (
+        ("explicit", ForwardEuler(Float64), 0.1),
+        ("IMEX", IMEX(ForwardEuler(Float64), BackwardEuler(Float64)), 0.15),
+    )
     # Temperatures should be > 0 to avoid effects from phase change
     T₀ = 1.0
     T₁ = 2.0
@@ -162,7 +172,7 @@ end
     # endpoint, isolating the analytical conduction comparison from the texture weighting
     strat = HomogeneousSoilStratigraphy(Float64; texture = SoilTexture(Float64, :clay), porosity = soil_porosity)
     soil = SoilEnergyWaterCarbon(eltype(grid); hydrology = SoilHydrology(eltype(grid), NoFlow()), strat, biogeochem)
-    model = SoilModel(grid; soil, initializer, timestepper = ForwardEuler(Float64))
+    model = SoilModel(grid; soil, initializer, timestepper)
     # constant upper boundary temperature set to T₁
     bcs = (temperature = (top = ValueBoundaryCondition(T₁),),)
     integrator = initialize(model, boundary_conditions = bcs)
@@ -186,14 +196,13 @@ end
     Ts = reduce(hcat, Ts_buf)[1, :, :]
     Ts_target = T₀ .+ ΔT_sol.(reshape(-z_centers, 1, :), reshape(ts, :, 1))
     relative_error = abs.((Ts .- Ts_target) ./ Ts_target)
-    @show maximum(relative_error)
+    @info "Step heat diffusion ($name)" maximum(relative_error) maximum(relative_error[end, :])
 
     # Check error at last time step
     last_error_threshold = 1.0e-3
     @test maximum(relative_error[end, :]) < last_error_threshold
 
     # Check total error over all time steps
-    max_error_threshold = 0.1
     @test maximum(relative_error) < max_error_threshold
 end
 
@@ -203,7 +212,8 @@ module SoilEnergyImplicitHeatConductionTests
     using Terrarium
     using Test
 
-    using Oceananigans.BoundaryConditions: GradientBoundaryCondition
+    using Oceananigans.BoundaryConditions: GradientBoundaryCondition, ValueBoundaryCondition, FluxBoundaryCondition,
+        IMEXFluxBoundaryCondition, MixedBoundaryCondition
     using Terrarium: merge_boundary_conditions, update_state!, closure!, cell_diffusion_timescale, compute_implicit_conductivity!,
         get_energy_balance, get_hydrology, get_stratigraphy, get_biogeochemistry
 
@@ -403,20 +413,245 @@ module SoilEnergyImplicitHeatConductionTests
         end
     end
 
-    @testset "Implicit heat conduction: unsupported boundary conditions" begin
+    @testset "Implicit heat conduction: supported and unsupported boundary conditions" begin
         NF = Float64
         grid = ColumnGrid(CPU(), NF, UniformSpacing(Δz = 0.1, N = 10))
         soil = SoilEnergyWaterCarbon(NF; hydrology = SoilHydrology(NF, NoFlow()))
+        heat_operator(integrator) = integrator.state.timestepper_cache.implicit.operator.operators.internal_energy
+        # value boundary conditions on temperature are integrated implicitly, with implicit boundary fluxes
         for boundary_conditions in (PrescribedSurfaceTemperature(:T_ub, NF(1)), PrescribedBottomTemperature(:T_lb, NF(1)))
-            model = SoilModel(grid; soil, timestepper = implicit_timestepper(NF))
-            @test_throws ArgumentError initialize(model; boundary_conditions)
-            # the same boundary conditions are fine under explicit time stepping
+            integrator = initialize(SoilModel(grid; soil, timestepper = implicit_timestepper(NF)); boundary_conditions)
+            @test heat_operator(integrator).boundary isa Terrarium.ImplicitBoundaryFlux
+            # the same boundary conditions are integrated explicitly by an explicit timestepper
             @test initialize(SoilModel(grid; soil, timestepper = ForwardEuler(NF)); boundary_conditions) isa ModelIntegrator
         end
-        # gradient boundary conditions on temperature are supported
+        # without value or IMEX flux conditions, the operator has no implicit boundary fluxes
+        @test isnothing(heat_operator(initialize(SoilModel(grid; soil, timestepper = implicit_timestepper(NF)))).boundary)
+        # gradient boundary conditions on temperature are supported and need no implicit boundary fluxes
         gradient_bc = (temperature = (bottom = GradientBoundaryCondition(NF(-0.03)),),)
-        model = SoilModel(grid; soil, timestepper = implicit_timestepper(NF))
-        @test initialize(model; boundary_conditions = gradient_bc) isa ModelIntegrator
+        integrator = initialize(SoilModel(grid; soil, timestepper = implicit_timestepper(NF)); boundary_conditions = gradient_bc)
+        @test isnothing(heat_operator(integrator).boundary)
+        # an IMEX flux condition with an explicit coefficient on internal_energy is linearized in the
+        # boundary-cell temperature: λ ≥ 0 out of the column, i.e. negated at the bottom
+        λ_top, λ_bottom = NF(5), NF(-3)
+        imex_bcs = (internal_energy = (top = IMEXFluxBoundaryCondition(NF(10), λ_top), bottom = IMEXFluxBoundaryCondition(NF(0), λ_bottom)),)
+        integrator = initialize(SoilModel(grid; soil, timestepper = implicit_timestepper(NF)); boundary_conditions = imex_bcs, initializers = (temperature = 5.0,))
+        timestep!(integrator, 3600.0)
+        boundary = heat_operator(integrator).boundary
+        @test boundary isa Terrarium.ImplicitBoundaryFlux
+        @test interior(boundary.coefficient.top)[1, 1, 1] == λ_top
+        @test interior(boundary.coefficient.bottom)[1, 1, 1] == -λ_bottom
+        @test interior(boundary.value.top)[1, 1, 1] == 0
+        # a coefficient of the wrong sign (here at the top) is clamped to zero
+        clamped_bcs = (internal_energy = (top = IMEXFluxBoundaryCondition(NF(10), -λ_top),),)
+        integrator = initialize(SoilModel(grid; soil, timestepper = implicit_timestepper(NF)); boundary_conditions = clamped_bcs, initializers = (temperature = 5.0,))
+        timestep!(integrator, 3600.0)
+        @test interior(heat_operator(integrator).boundary.coefficient.top)[1, 1, 1] == 0
+        # rejected: a value and an IMEX flux condition on the same face, an IMEX flux condition without
+        # coefficient (Patankar split), and a mixed condition on temperature
+        rejected = (
+            merge_boundary_conditions(PrescribedSurfaceTemperature(:T_ub, NF(1)), (internal_energy = (top = IMEXFluxBoundaryCondition(NF(10), λ_top),),)),
+            (internal_energy = (top = IMEXFluxBoundaryCondition(NF(10)),),),
+            (temperature = (top = MixedBoundaryCondition(NF(1), NF(0)),),),
+        )
+        for boundary_conditions in rejected
+            @test_throws ArgumentError initialize(SoilModel(grid; soil, timestepper = implicit_timestepper(NF)); boundary_conditions)
+        end
+        # a value condition at one face and an IMEX flux condition at the other are fine
+        mixed_faces = merge_boundary_conditions(PrescribedBottomTemperature(:T_lb, NF(1)), (internal_energy = (top = IMEXFluxBoundaryCondition(NF(10), λ_top),),))
+        @test initialize(SoilModel(grid; soil, timestepper = implicit_timestepper(NF)); boundary_conditions = mixed_faces) isa ModelIntegrator
+    end
+
+    @testset "Implicit heat conduction: explicit boundary tendency skips value conditions" begin
+        NF = Float64
+        grid = ColumnGrid(CPU(), NF, UniformSpacing(Δz = 0.1, N = 10))
+        Nz = 10
+        temperature = (x, z) -> 5.0 + 2.0 * z
+        boundary_conditions = merge_boundary_conditions(PrescribedSurfaceTemperature(:T_ub, NF(1)), PrescribedBottomTemperature(:T_lb, NF(8)))
+        soil = SoilEnergyWaterCarbon(NF; hydrology = SoilHydrology(NF, NoFlow()))
+        # under implicit routing, the value-condition fluxes are carried by the operator, so the explicit
+        # tendency of a column without flux boundary conditions vanishes
+        implicit = initialize(SoilModel(grid; soil, timestepper = implicit_timestepper(NF)); boundary_conditions, initializers = (; temperature))
+        update_state!(implicit.state, implicit.model, implicit.inputs; compute_tendencies = true)
+        @test all(iszero, interior(implicit.state.tendencies.internal_energy))
+        # ... while the explicit tendency of an explicit run includes them
+        explicit = initialize(SoilModel(grid; soil, timestepper = ForwardEuler(NF)); boundary_conditions, initializers = (; temperature))
+        update_state!(explicit.state, explicit.model, explicit.inputs; compute_tendencies = true)
+        @test interior(explicit.state.tendencies.internal_energy)[1, 1, Nz] < 0
+        @test interior(explicit.state.tendencies.internal_energy)[1, 1, 1] > 0
+        # kernel functions: zero for a value condition, the halo flux for gradient and flux conditions
+        (; state, model) = explicit
+        energy, hydrology = get_energy_balance(model.soil), get_hydrology(model.soil)
+        strat, bgc = get_stratigraphy(model.soil), get_biogeochemistry(model.soil)
+        fields = get_fields(state, energy, hydrology, strat, bgc)
+        ground_grid = ground_domain(get_grid(model))
+        args = (fields, energy, hydrology, strat, bgc)
+        q_halo = Terrarium.diffusive_heat_flux(1, 1, Nz + 1, ground_grid, args...)
+        @test q_halo != 0
+        @test Terrarium.compute_explicit_boundary_flux(1, 1, Nz + 1, ground_grid, ValueBoundaryCondition(NF(1)), Terrarium.diffusive_heat_flux, args...) == 0
+        @test Terrarium.compute_explicit_boundary_flux(1, 1, Nz + 1, ground_grid, GradientBoundaryCondition(NF(1)), Terrarium.diffusive_heat_flux, args...) == q_halo
+        @test Terrarium.compute_explicit_boundary_flux(1, 1, Nz + 1, ground_grid, FluxBoundaryCondition(NF(1)), Terrarium.diffusive_heat_flux, args...) == q_halo
+        value_bcs = (bottom = ValueBoundaryCondition(NF(8)), top = ValueBoundaryCondition(NF(1)))
+        halo_bcs = (bottom = GradientBoundaryCondition(NF(0)), top = GradientBoundaryCondition(NF(0)))
+        for k in (1, Nz)
+            @test Terrarium.compute_boundary_energy_tendency(1, 1, k, get_grid(model), fields, energy, value_bcs, hydrology, strat, bgc) == 0
+            @test Terrarium.compute_boundary_energy_tendency(1, 1, k, get_grid(model), fields, energy, halo_bcs, hydrology, strat, bgc) != 0
+        end
+    end
+
+    @testset "Implicit heat conduction: linear consistency with dense backward Euler under value conditions" begin
+        NF = Float64
+        Nz = 12
+        grid = ColumnGrid(CPU(), NF, ExponentialSpacing(Δz_min = 0.05, Δz_max = 0.5, N = Nz))
+        ground_grid = ground_domain(grid)
+        Δz = cell_thicknesses(grid)
+        zc = collect(znodes(ground_grid, Center()))
+        zf = collect(znodes(ground_grid, Face()))
+        # thawed column of uniform composition: constant conductivity and heat capacity, so the operator is linear
+        T_top, T_bottom = 1.0, 9.0
+        temperature = (x, z) -> 5.0 + 2.0 * exp(z)
+        boundary_conditions = merge_boundary_conditions(PrescribedSurfaceTemperature(:T_ub, T_top), PrescribedBottomTemperature(:T_lb, T_bottom))
+        soil = SoilEnergyWaterCarbon(NF; hydrology = SoilHydrology(NF, NoFlow()))
+        for iterations in (1, 2)
+            integrator = initialize(SoilModel(grid; soil, timestepper = implicit_timestepper(NF; iterations)); boundary_conditions, initializers = (; temperature, saturation_water_ice = 0.8))
+            (; state, model) = integrator
+            energy, hydrology = get_energy_balance(model.soil), get_hydrology(model.soil)
+            strat, bgc = get_stratigraphy(model.soil), get_biogeochemistry(model.soil)
+            fields = get_fields(state, energy, hydrology, strat, bgc)
+            composition = Terrarium.soil_composition(1, 1, 1, grid, fields, strat, hydrology, bgc)
+            κ = Terrarium.compute_thermal_conductivity(energy.thermal_properties, composition)
+            C = Terrarium.compute_heat_capacity(energy.thermal_properties, composition)
+            Δt = 20 * cell_diffusion_timescale(build_heat_column(grid, ForwardEuler(NF); temperature))
+            T⁰ = column_temperature(integrator)
+            # dense system (C I - Δt K) T¹ = C T⁰ + Δt g with the boundary rows of the value conditions,
+            # conductance 2 κ / Δz_b
+            A = zeros(NF, Nz, Nz)
+            g = zeros(NF, Nz)
+            for k in 1:Nz
+                A[k, k] = C
+                if k < Nz
+                    D = Δt * κ / (Δz[k] * (zc[k + 1] - zc[k]))
+                    A[k, k] += D
+                    A[k, k + 1] -= D
+                end
+                if k > 1
+                    D = Δt * κ / (Δz[k] * (zc[k] - zc[k - 1]))
+                    A[k, k] += D
+                    A[k, k - 1] -= D
+                end
+            end
+            λ_top, λ_bottom = 2κ / Δz[Nz], 2κ / Δz[1]
+            A[Nz, Nz] += Δt * λ_top / Δz[Nz]
+            A[1, 1] += Δt * λ_bottom / Δz[1]
+            g[Nz] = Δt * λ_top * T_top / Δz[Nz]
+            g[1] = Δt * λ_bottom * T_bottom / Δz[1]
+            T_dense = A \ (C .* T⁰ .+ g)
+            timestep!(integrator, Δt)
+            T_implicit = column_temperature(integrator)
+            @test maximum(abs, T_implicit .- T_dense) / maximum(abs, T_dense .- T⁰) < 1.0e-8
+            # the boundary coefficients are the conductances of the boundary cells
+            boundary = state.timestepper_cache.implicit.operator.operators.internal_energy.boundary
+            @test interior(boundary.coefficient.top)[1, 1, 1] ≈ λ_top
+            @test interior(boundary.coefficient.bottom)[1, 1, 1] ≈ λ_bottom
+            @test interior(boundary.value.top)[1, 1, 1] == T_top
+            @test interior(boundary.value.bottom)[1, 1, 1] == T_bottom
+        end
+    end
+
+    @testset "Implicit heat conduction: explicit reproduction with a value condition ($side)" for side in (:top, :bottom)
+        NF = Float64
+        grid = ColumnGrid(CPU(), NF, UniformSpacing(Δz = 0.02, N = 50))
+        duration = 86400.0
+        # uniform wet column with a step in the boundary temperature. The explicit and implicit value fluxes
+        # both use the conductivity of the boundary cell (`compute_face_thermal_conductivity`, P2.4), so that
+        # the two schemes discretize the same problem
+        boundary_conditions = side == :top ? PrescribedSurfaceTemperature(:T_ub, NF(1)) : PrescribedBottomTemperature(:T_lb, NF(9))
+        kwargs = (temperature = 5.0, saturation = 0.8, extra_boundary_conditions = boundary_conditions)
+        reference = build_heat_column(grid, ForwardEuler(NF); kwargs...)
+        τ = cell_diffusion_timescale(reference)
+        Δt_reference = dividing_dt(duration, τ / 10)
+        T_reference = column_temperature(run_for!(reference, Δt_reference, duration))
+        # below the explicit stability limit, IMEX and forward Euler agree to first order in Δt; at τ / 2, forward
+        # Euler is at the margin of stability and its odd-even mode near the boundary is undamped
+        Δt_small = dividing_dt(duration, τ / 3)
+        explicit = column_temperature(run_for!(build_heat_column(grid, ForwardEuler(NF); kwargs...), Δt_small, duration))
+        implicit = column_temperature(run_for!(build_heat_column(grid, implicit_timestepper(NF); kwargs...), Δt_small, duration))
+        small_difference = maximum(abs, implicit .- explicit)
+        # at large steps, IMEX converges to the explicit reference at first order
+        errors = map((3600.0, 1800.0)) do Δt
+            integrator = run_for!(build_heat_column(grid, implicit_timestepper(NF); kwargs...), Δt, duration)
+            maximum(abs, column_temperature(integrator) .- T_reference)
+        end
+        @info "Implicit heat conduction with a value condition ($side)" τ Δt_small small_difference errors
+        @test small_difference < 0.01
+        @test errors[1] < 0.1
+        @test 1.5 < errors[1] / errors[2] < 2.5
+    end
+
+    @testset "Implicit heat conduction: energy conservation with a value condition ($case)" for (case, T₀, T_top) in (
+            ("thawed", 5.0, 1.0),
+            ("freezing at the boundary", 0.5, -5.0),
+        )
+        NF = Float64
+        grid = ColumnGrid(CPU(), NF, ExponentialSpacing(Δz_min = 0.02, Δz_max = 0.5, N = 20))
+        ground_grid = ground_domain(grid)
+        Δt = 3600.0
+        bottom_flux = 0.05
+        extra_boundary_conditions = PrescribedSurfaceTemperature(:T_ub, NF(T_top))
+        for iterations in (1, 2), explicit in (ForwardEuler, Heun)
+            integrator = build_heat_column(grid, implicit_timestepper(NF; iterations, explicit); temperature = T₀, bottom_flux, extra_boundary_conditions)
+            (; state) = integrator
+            implicit_cache = state.timestepper_cache.implicit
+            operator = implicit_cache.operator.operators.internal_energy
+            workspace = implicit_cache.workspaces.internal_energy
+            conserved = true
+            consistent = true
+            top_fluxes = Float64[]
+            for _ in 1:48
+                E⁰ = column_energy(integrator)
+                timestep!(integrator, Δt)
+                ΔE = column_energy(integrator) - E⁰
+                # temperature of the final linear solve, from the coefficients and right-hand side of the final
+                # iteration (the closure has since replaced the temperature field)
+                T_solved = Field{Center, Center, Center}(ground_grid)
+                Terrarium.solve!(T_solved, operator, workspace.rhs, Δt)
+                # realized implicit flux through the value-condition face (positive upward, out of the column)
+                F_top = Terrarium.compute_implicit_boundary_flux(1, 1, ground_grid, operator.boundary, Terrarium.BoundaryConditions.Top(), T_solved)
+                push!(top_fluxes, F_top)
+                conserved &= isapprox(ΔE, Δt * (bottom_flux - F_top); rtol = 1.0e-9)
+                # the realized flux is the conductance of the boundary cell times the temperature difference
+                consistent &= interior(operator.boundary.value.top)[1, 1, 1] == T_top
+                consistent &= F_top ≈ interior(operator.boundary.coefficient.top)[1, 1, 1] * (interior(T_solved)[1, 1, end] - T_top)
+            end
+            @test conserved
+            @test consistent
+            @test all(>(0), top_fluxes)
+            @test all(isfinite, interior(state.temperature))
+            @test closure_consistent(integrator)
+            if T_top < 0
+                # the freezing front has entered the column
+                @test minimum(interior(state.liquid_water_fraction)) < 1
+            end
+        end
+    end
+
+    @testset "Implicit heat conduction: stability at 100× the explicit limit with a value condition" begin
+        NF = Float64
+        grid = ColumnGrid(CPU(), NF, UniformSpacing(Δz = 0.01, N = 50))
+        T_min, T_max = 1.0, 5.0
+        extra_boundary_conditions = PrescribedSurfaceTemperature(:T_ub, NF(T_min))
+        τ = cell_diffusion_timescale(build_heat_column(grid, ForwardEuler(NF); temperature = T_max))
+        Δt = 100 * τ
+        integrator = build_heat_column(grid, implicit_timestepper(NF); temperature = T_max, extra_boundary_conditions)
+        for _ in 1:200
+            timestep!(integrator, Δt)
+        end
+        T = interior(integrator.state.temperature)
+        @test all(isfinite, T)
+        # backward Euler with an M-matrix satisfies a discrete maximum principle
+        @test all(T_min - 1.0e-8 .<= T .<= T_max + 1.0e-8)
+        # the column has cooled toward the surface temperature
+        @test maximum(T) < T_max - 0.5
     end
 
     @testset "Implicit heat conduction: energy conservation with a gradient boundary condition" begin
@@ -439,7 +674,7 @@ module SoilEnergyImplicitHeatConductionTests
             for _ in 1:24
                 E⁰ = column_energy(integrator)
                 # flux implied by the gradient condition at tⁿ, with the thermal conductivity at the bottom face
-                # from the same kernel function (face interpolation of `compute_thermal_conductivity`)
+                # from the same kernel function (`compute_face_thermal_conductivity`, i.e. that of the boundary cell)
                 fields = get_fields(state, energy, hydrology, strat, bgc)
                 κ = Field{Center, Center, Face}(ground_domain(get_grid(model)))
                 compute_implicit_conductivity!(κ, 1, 1, 1, get_grid(model), fields, energy, hydrology, strat, bgc)

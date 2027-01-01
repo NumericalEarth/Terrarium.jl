@@ -115,8 +115,8 @@ error_axis(position; kwargs...) = Makie.Axis(position; xscale = log10, yscale = 
 # We first consider the default soil without water flow. We drive the column with a ground heat flux that
 # cools the soil by 40 W/m² on average, overlaid with a daily cycle with an amplitude of 100 W/m².
 # [`SoilHeatFlux`](@ref) is positive upward (out of the soil), so the soil cools most strongly at midnight
-# and warms around noon. Implicit time stepping does not (yet) support value boundary conditions such as
-# [`PrescribedSurfaceTemperature`](@ref), so we prescribe a flux instead.
+# and warms around noon. A prescribed surface temperature ([`PrescribedSurfaceTemperature`](@ref)) would be
+# integrated implicitly as well; the flux fixes the heat extracted from the column, independently of its state.
 surface_heat_flux(x, t, p) = p.mean + p.amplitude * cos(2π * t / p.period)
 heat_flux = SoilHeatFlux(surface_heat_flux; parameters = (mean = 40.0, amplitude = 100.0, period = day))
 

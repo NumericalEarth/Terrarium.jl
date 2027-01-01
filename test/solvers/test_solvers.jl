@@ -208,3 +208,71 @@ end
     @test Terrarium.compute_implicit_advection_tendency(1, 1, 3, grid, nothing, ϕ) == 0
     @test Terrarium.compute_implicit_advection_diagonal(1, 1, 3, grid, nothing, Δt) == 0
 end
+
+@testset "TridiagonalOperator with implicit boundary fluxes" begin
+    NF = Float64
+    Nz = 8
+    grid = ground_domain(ColumnGrid(CPU(), NF, ExponentialSpacing(Δz_min = 0.05, Δz_max = 0.3, N = Nz)))
+    Δz = [Terrarium.Δzᵃᵃᶜ(1, 1, k, grid) for k in 1:Nz]
+    Δt = 3600.0
+    operator = TridiagonalOperator(grid; advection = true, boundary = true)
+    boundary = operator.boundary
+    @test boundary isa Terrarium.ImplicitBoundaryFlux
+    C = 1.0 .+ (1:Nz) ./ Nz
+    κ = 1.0e-5 .* (1.0 .+ sin.(1:(Nz + 1)))
+    u = 1.0e-5 .* cos.(1:(Nz + 1))
+    interior(operator.diagonal_coefficient)[1, 1, :] .= C
+    interior(operator.face_conductivity)[1, 1, :] .= κ
+    interior(operator.face_velocity)[1, 1, :] .= u
+    # boundary coefficients (flux per unit of ϕ) and reference values at both faces
+    λ_top, λ_bottom = 3.0e-4, 1.0e-4
+    ϕ_top, ϕ_bottom = -2.0, 5.0
+    set!(boundary.coefficient.top, λ_top)
+    set!(boundary.coefficient.bottom, λ_bottom)
+    set!(boundary.value.top, ϕ_top)
+    set!(boundary.value.bottom, ϕ_bottom)
+    # the linear coefficient is nonzero in the boundary rows only, and zero without boundary fluxes
+    L = [Terrarium.compute_implicit_linear_coefficient(1, 1, k, grid, boundary) for k in 1:Nz]
+    @test L[Nz] ≈ -λ_top / Δz[Nz]
+    @test L[1] ≈ -λ_bottom / Δz[1]
+    @test all(iszero, L[2:(Nz - 1)])
+    @test Terrarium.compute_implicit_linear_coefficient(1, 1, 1, grid, nothing) == 0
+    @test Terrarium.compute_implicit_linear_rhs(1, 1, 1, grid, nothing, Δt) == 0
+    # right-hand side with the inhomogeneity of the boundary fluxes
+    b = 1.0 .+ (1:Nz) .^ 2 ./ Nz
+    rhs = Field{Center, Center, Center}(grid)
+    interior(rhs)[1, 1, :] .= b .+ [Terrarium.compute_implicit_linear_rhs(1, 1, k, grid, boundary, Δt) for k in 1:Nz]
+    @test interior(rhs)[1, 1, Nz] ≈ b[Nz] + Δt * λ_top * ϕ_top / Δz[Nz]
+    @test interior(rhs)[1, 1, 1] ≈ b[1] + Δt * λ_bottom * ϕ_bottom / Δz[1]
+    ϕ = Field{Center, Center, Center}(grid)
+    Terrarium.solve!(ϕ, operator, rhs, Δt)
+    # dense backward Euler matrix with the boundary rows of P2.1: an M-matrix whose diagonal gains Δt λ / Δz
+    A = zeros(NF, Nz, Nz)
+    for k in 1:Nz
+        A[k, k] = Terrarium.compute_implicit_diffusion_diagonal(1, 1, k, grid, operator.face_conductivity, operator.face_velocity, operator.diagonal_coefficient, Δt, boundary)
+        k < Nz && (A[k, k + 1] = Terrarium.compute_implicit_diffusion_upper_diagonal(1, 1, k, grid, operator.face_conductivity, Δt) + Terrarium.compute_implicit_advection_upper_diagonal(1, 1, k, grid, operator.face_velocity, Δt))
+        k > 1 && (A[k, k - 1] = Terrarium.compute_implicit_diffusion_lower_diagonal(1, 1, k - 1, grid, operator.face_conductivity, Δt) + Terrarium.compute_implicit_advection_lower_diagonal(1, 1, k - 1, grid, operator.face_velocity, Δt))
+    end
+    A_interior = copy(A)
+    A_interior[Nz, Nz] -= Δt * λ_top / Δz[Nz]
+    A_interior[1, 1] -= Δt * λ_bottom / Δz[1]
+    @test A_interior[Nz, Nz] ≈ Terrarium.compute_implicit_diffusion_diagonal(1, 1, Nz, grid, operator.face_conductivity, operator.face_velocity, operator.diagonal_coefficient, Δt, nothing)
+    @test all(A[i, j] <= 0 for i in 1:Nz, j in 1:Nz if i != j)
+    @test A \ interior(rhs)[1, 1, :] ≈ interior(ϕ)[1, 1, :] rtol = 1.0e-12
+    # the solution satisfies the system in flux form, with the boundary tendency of the conservative update
+    residual = map(1:Nz) do k
+        diffusion = Terrarium.compute_implicit_diffusion_tendency(1, 1, k, grid, operator.face_conductivity, ϕ)
+        advection = Terrarium.compute_implicit_advection_tendency(1, 1, k, grid, operator.face_velocity, ϕ)
+        boundary_tendency = Terrarium.compute_implicit_linear_tendency(1, 1, k, grid, boundary, ϕ)
+        C[k] * interior(ϕ)[1, 1, k] - Δt * (diffusion + advection + boundary_tendency) - b[k]
+    end
+    @test maximum(abs, residual) < 1.0e-12 * maximum(abs, b)
+    # realized boundary fluxes (positive upward) and conservation of the column integral
+    F_top = Terrarium.compute_implicit_boundary_flux(1, 1, grid, boundary, Terrarium.BoundaryConditions.Top(), ϕ)
+    F_bottom = Terrarium.compute_implicit_boundary_flux(1, 1, grid, boundary, Terrarium.BoundaryConditions.Bottom(), ϕ)
+    @test F_top ≈ λ_top * (interior(ϕ)[1, 1, Nz] - ϕ_top)
+    @test F_bottom ≈ λ_bottom * (ϕ_bottom - interior(ϕ)[1, 1, 1])
+    advective_outflow = -min(u[1], 0) * interior(ϕ)[1, 1, 1] + max(u[Nz + 1], 0) * interior(ϕ)[1, 1, Nz]
+    @test sum(Δz .* (C .* interior(ϕ)[1, 1, :] .- b)) ≈ Δt * (F_bottom - F_top - advective_outflow) rtol = 1.0e-10
+    @test Terrarium.compute_implicit_boundary_flux(1, 1, grid, nothing, Terrarium.BoundaryConditions.Top(), ϕ) == 0
+end
